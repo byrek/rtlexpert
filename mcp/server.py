@@ -160,6 +160,7 @@ def xilinx_setup_debug_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_setup_debug`: {str(e)}"
+
 @mcp_app.tool(name="xilinx_implement_design")
 def xilinx_implement_design_tool(
     work_dir: str,
@@ -171,13 +172,14 @@ def xilinx_implement_design_tool(
     Step 3 (Vivado `opt_design` -> `place_design` -> `route_design`): Runs physical implementation on
     `build/post_ila.dcp` (if present) or `build/post_synth.dcp`, saving `build/post_route.dcp` and reporting
     post-route timing closure (WNS/TNS) and utilization.
-    Enforces native Vivado DRC (`UCIO-1` / `NSTD-1`) by default (`allow_unconstrained_pins=False`).
+    POLICY: Never set `allow_unconstrained_pins=True` unless the user explicitly instructs you to bypass DRC.
+    If DRC UCIO-1 or NSTD-1 fails, STOP and ask the user for the board `.xdc` file.
 
     Args:
         work_dir: Project working directory containing `build/post_synth.dcp` or `build/post_ila.dcp`.
         dcp_filename: Optional explicit input checkpoint path. Defaults to `build/post_ila.dcp` if present, else `build/post_synth.dcp`.
-        xdc_filename: Optional XDC constraints file path (auto-loads `build/virtual_clock.xdc` if omitted).
-        allow_unconstrained_pins: Set True only if explicitly requested to bypass NSTD-1 / UCIO-1 pin DRC checks (default: False).
+        xdc_filename: Optional XDC constraints file path (auto-loads `*.xdc` in `work_dir` if omitted).
+        allow_unconstrained_pins: User-only override to bypass NSTD-1 / UCIO-1 DRC checks (default: False; NEVER enable automatically).
     """
     try:
         return xilinx_implement_design(
@@ -198,13 +200,14 @@ def xilinx_write_bitstream_tool(
     generate_bit: bool = True,
     generate_bin: bool = True,
     generate_ltx: bool = True,
-    export_xsa: bool = True,
+    export_xsa: bool = False,
     allow_unconstrained_pins: bool = False,
 ) -> str:
     """
     Step 4 (Vivado `write_bitstream` / `write_debug_probes` / `write_hw_platform`): Generates `.bit`, `.bin`,
-    `.ltx` (ILA probes), and `.xsa` (PetaLinux/Vitis hardware platform) from `build/post_route.dcp`.
-    Enforces native Vivado DRC (`UCIO-1` / `NSTD-1`) by default; if DRC fails due to missing pins, ask the user for the board XDC.
+    `.ltx` (ILA probes), and optional `.xsa` (PetaLinux/Vitis) from `build/post_route.dcp`.
+    POLICY: Never set `allow_unconstrained_pins=True` on your own. If DRC UCIO-1 or NSTD-1 occurs,
+    STOP immediately and ask the user for the board `.xdc` file or pin assignments.
 
     Args:
         work_dir: Project working directory containing `build/post_route.dcp`.
@@ -213,8 +216,8 @@ def xilinx_write_bitstream_tool(
         generate_bit: Write standard JTAG `.bit` bitstream (default: True).
         generate_bin: Write raw `.bin` bitstream via `-bin_file` for Linux FPGA Manager (default: True).
         generate_ltx: Write `.ltx` debug probes file if ILA/VIO cores are present (default: True).
-        export_xsa: Export `.xsa` hardware platform archive (`write_hw_platform -fixed -include_bit`) for PetaLinux/Vitis (default: True).
-        allow_unconstrained_pins: Set True only if explicitly requested to bypass NSTD-1 / UCIO-1 pin DRC checks (default: False).
+        export_xsa: Export `.xsa` hardware platform archive (default: False; enable only for Zynq/MicroBlaze designs).
+        allow_unconstrained_pins: User-only override to bypass NSTD-1 / UCIO-1 DRC checks (default: False; NEVER enable automatically).
     """
     try:
         return xilinx_write_bitstream(

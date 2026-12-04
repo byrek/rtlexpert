@@ -26,7 +26,6 @@ def _extract_vivado_diagnostics(raw_output: str, max_lines: int = 12) -> tuple[l
             crit_warnings.append(s)
     return errors[:max_lines], crit_warnings[:max_lines]
 
-
 def _format_vivado_failure(stage_name: str, raw_output: str, log_path: Path) -> str:
     errors, crit_warnings = _extract_vivado_diagnostics(raw_output)
     lines = [f"STATUS: FAIL - Vivado `{stage_name}` failed. (Full log: {log_path})"]
@@ -37,7 +36,62 @@ def _format_vivado_failure(stage_name: str, raw_output: str, log_path: Path) -> 
     if not errors and not crit_warnings:
         tail = [l.strip() for l in raw_output.splitlines() if l.strip()][-10:]
         lines.append("Output Tail:\n" + "\n".join(f"  {t}" for t in tail))
+
+    combined = "\n".join(errors + crit_warnings)
+    if "DRC UCIO-1" in combined or "DRC NSTD-1" in combined:
+        lines.append(
+            "\nACTION REQUIRED (STOP): Missing physical board pinout (`PACKAGE_PIN` / `IOSTANDARD`) in XDC.\n"
+            "Do NOT retry with `allow_unconstrained_pins=True` and do NOT edit `.sv` files.\n"
+            "Ask the user to provide the board `.xdc` file or specify the pin assignments now."
+        )
     return "\n".join(lines)
+
+
+def _resolve_xdc_tcl(
+    project_dir: Path,
+    build_dir: Path,
+    xdc_filename: str = "",
+    clock_port: str = "",
+    clock_period_ns: float = 10.0,
+    create_virtual_if_missing: bool = False,
+) -> tuple[bool, str]:
+    """
+    Resolves XDC constraints into TCL `read_xdc` commands (single source of truth for synth & implement):
+    1. Explicit `xdc_filename` if provided.
+    2. All `*.xdc` files found in `project_dir`.
+    3. Virtual clock `build/virtual_clock.xdc` (created if `create_virtual_if_missing=True` and `clock_port` given).
+    Returns (success, tcl_commands_or_error_msg).
+    """
+    virt_xdc_path = build_dir / "virtual_clock.xdc"
+
+    if xdc_filename and xdc_filename.strip():
+        xdc_path = (
+            (project_dir / xdc_filename).resolve()
+            if not Path(xdc_filename).is_absolute()
+            else Path(xdc_filename).resolve()
+        )
+        if not xdc_path.is_file():
+            return False, f"STATUS: ERROR - Provided XDC file not found: {xdc_filename}"
+        virt_xdc_path.unlink(missing_ok=True)
+        return True, f'read_xdc "{xdc_path}"'
+
+    project_xdcs = sorted(project_dir.glob("*.xdc"))
+    if project_xdcs:
+        virt_xdc_path.unlink(missing_ok=True)
+        return True, "\n".join(f'read_xdc "{xdc_f.resolve()}"' for xdc_f in project_xdcs)
+
+    if create_virtual_if_missing and clock_port and clock_port.strip():
+        virt_xdc_path.write_text(
+            f'create_clock -name sys_clk -period {clock_period_ns} [get_ports "{clock_port.strip()}"]\n',
+            encoding="utf-8",
+        )
+        return True, f'read_xdc "{virt_xdc_path}"'
+
+    if virt_xdc_path.is_file():
+        return True, f'read_xdc "{virt_xdc_path}"'
+
+    return True, ""
+
 
 def xilinx_inspect_project(work_dir: str = ".") -> str:
     """
@@ -187,29 +241,24 @@ def xilinx_synth_design(
     util_rpt = build_dir / "synth_util.rpt"
     timing_rpt = build_dir / "synth_timing.rpt"
     log_path = build_dir / "synth.log"
-    virt_xdc_path = build_dir / "virtual_clock.xdc"
+
 
     read_hdl_cmds = "\n".join(
         f'read_verilog -sv "{f}"' if f.endswith(".sv") else f'read_verilog "{f}"'
         for f in hdl_files
     )
 
-    xdc_cmds = []
-    if xdc_filename and xdc_filename.strip():
-        xdc_path = (project_dir / xdc_filename).resolve() if not Path(xdc_filename).is_absolute() else Path(xdc_filename).resolve()
-        if not xdc_path.is_file():
-            return f"STATUS: ERROR - Provided XDC file not found: {xdc_filename}"
-        xdc_cmds.append(f'read_xdc "{xdc_path}"')
-        if virt_xdc_path.is_file():
-            virt_xdc_path.unlink()
-    elif clock_port and clock_port.strip():
-        virt_xdc_path.write_text(
-            f'create_clock -name sys_clk -period {clock_period_ns} [get_ports "{clock_port.strip()}"]\n',
-            encoding="utf-8",
-        )
-        xdc_cmds.append(f'read_xdc "{virt_xdc_path}"')
+    ok_xdc, xdc_block = _resolve_xdc_tcl(
+        project_dir=project_dir,
+        build_dir=build_dir,
+        xdc_filename=xdc_filename,
+        clock_port=clock_port,
+        clock_period_ns=clock_period_ns,
+        create_virtual_if_missing=True,
+    )
+    if not ok_xdc:
+        return xdc_block
 
-    xdc_block = "\n".join(xdc_cmds)
 
     tcl_script = f"""
 set_part {part}
@@ -363,7 +412,7 @@ if {{$clk_driver eq ""}} {{
 puts "ILA_RESOLVED_CLK: $clk_driver"
 
 proc resolve_and_mark_net {{pattern}} {{
-    set candidates [list $pattern "${{pattern}}_IBUF" "${{pattern}}_OBUF" "${{pattern}}_IBUF[*]" "${{pattern}}_OBUF[*]" "${{pattern}}[*]"]
+    set candidates [list "${{pattern}}_IBUF" "${{pattern}}_OBUF" "${{pattern}}_IBUF[*]" "${{pattern}}_OBUF[*]" $pattern "${{pattern}}[*]"]
     set marked_any 0
     foreach cand $candidates {{
         set nets [get_nets -hierarchical -quiet $cand]
@@ -518,16 +567,16 @@ def xilinx_implement_design(
     util_rpt = build_dir / "route_util.rpt"
     timing_rpt = build_dir / "route_timing.rpt"
     log_path = build_dir / "implement.log"
-    virt_xdc_path = build_dir / "virtual_clock.xdc"
 
-    xdc_cmd = ""
-    if xdc_filename and xdc_filename.strip():
-        xdc_path = (project_dir / xdc_filename).resolve() if not Path(xdc_filename).is_absolute() else Path(xdc_filename).resolve()
-        if not xdc_path.is_file():
-            return f"STATUS: ERROR - Provided XDC file not found: {xdc_filename}"
-        xdc_cmd = f'read_xdc "{xdc_path}"'
-    elif virt_xdc_path.is_file():
-        xdc_cmd = f'read_xdc "{virt_xdc_path}"'
+
+    ok_xdc, xdc_cmd = _resolve_xdc_tcl(
+        project_dir=project_dir,
+        build_dir=build_dir,
+        xdc_filename=xdc_filename,
+    )
+    if not ok_xdc:
+        return xdc_cmd
+
 
     drc_override = ""
     if allow_unconstrained_pins:
@@ -1213,13 +1262,15 @@ exit 0
             for row in sample_rows:
                 cols = [c.strip() for c in row.split(",")]
                 md_table.append("| " + " | ".join(cols) + " |")
+            parsed_rows = [[c.strip() for c in row.split(",")] for row in sample_rows]
+            ascii_wave = _render_ila_ascii_waveform(header_cols, parsed_rows, max_samples=24)
 
             total_samples = len(csv_lines) - data_start
             return (
-                f"STATUS: PASS - Captured {total_samples} ILA samples (showing first {len(sample_rows)} rows):\n\n"
+                f"STATUS: PASS - Captured {total_samples} ILA samples (showing first {len(sample_rows)} cycles):\n\n"
+                f"{ascii_wave}\n\n"
                 + "\n".join(md_table)
             )
-
         except subprocess.TimeoutExpired:
             return f"STATUS: FAIL - `xilinx_run_hw_ila` timed out after {wait_timeout_sec + 25}s."
         except subprocess.CalledProcessError as e:
@@ -1253,6 +1304,74 @@ def xilinx_reset_run(work_dir: str = ".") -> str:
         f"STATUS: PASS - Reset build run complete. Removed {removed_count} generated item(s) from '{build_dir}'.\n"
         "All RTL (.v/.sv) and XDC source files were preserved. Ready for Step 1 (`xilinx_synth_design`)."
     )
+def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], max_samples: int = 32) -> str:
+    """
+    Renders captured ILA CSV samples as a compact Unicode digital timing diagram
+    (1-bit signals with rising/falling edges, multi-bit buses with value transitions).
+    """
+    if not header_cols or not rows:
+        return ""
+
+    # Pomijamy kolumny techniczne Vivado ("Sample in Buffer", "Sample in Window", "TRIGGER")
+    skip_prefixes = ("sample in ", "trigger")
+    sig_indices = [
+        i for i, name in enumerate(header_cols)
+        if not name.lower().startswith(skip_prefixes)
+    ]
+    if not sig_indices:
+        return ""
+
+    trimmed_rows = rows[:max_samples]
+    n_samples = len(trimmed_rows)
+
+    # Skracamy długie hierarchiczne nazwy sond do ostatniego segmentu (np. u_dut/count_reg[3:0] -> count_reg[3:0])
+    short_names = [header_cols[i].split("/")[-1] for i in sig_indices]
+    label_width = max(max((len(s) for s in short_names), default=6), 6)
+
+    # Oś numerów próbek (co 4 takty)
+    tick_line = " " * (label_width + 3)
+    for idx in range(n_samples):
+        if idx % 4 == 0:
+            lbl = str(idx)
+            tick_line += lbl.ljust(4)
+        elif idx % 4 > 0 and len(tick_line) < label_width + 3 + (idx + 1) * 4:
+            pass
+    tick_line = tick_line[: label_width + 3 + n_samples * 4]
+    sep_line = "-" * label_width + "-+-" + "-" * (n_samples * 4)
+
+    lines = [tick_line, sep_line]
+
+    for col_idx, sig_name in zip(sig_indices, short_names):
+        vals = [r[col_idx].strip() if col_idx < len(r) else "x" for r in trimmed_rows]
+        # Wykrywamy sygnał 1-bitowy (wszystkie wartości to 0/1/x/z) vs magistrala wielobitowa
+        is_single_bit = all(v.lower() in ("0", "1", "x", "z") for v in vals)
+
+        wave_chars = []
+        prev = None
+        for v in vals:
+            if is_single_bit:
+                bit = v.lower()
+                if bit == "1":
+                    wave_chars.append("╱▔▔▔" if prev == "0" else "▔▔▔▔")
+                elif bit == "0":
+                    wave_chars.append("╲▁▁▁" if prev == "1" else "▁▁▁▁")
+                else:
+                    wave_chars.append("xxxx")
+                prev = bit
+            else:
+                # Magistrala wielobitowa (np. hex/dec)
+                disp = v[:3]
+                if prev is None:
+                    wave_chars.append(f"={disp}".ljust(4, "="))
+                elif v != prev:
+                    wave_chars.append(f"╳{disp}".ljust(4, "="))
+                else:
+                    wave_chars.append("====")
+                prev = v
+
+        lines.append(f"{sig_name.ljust(label_width)} | " + "".join(wave_chars))
+
+    return "```text\n" + "\n".join(lines) + "\n```"
 
 if __name__ == "__main__":
     url = sys.argv[1] if len(sys.argv) > 1 else "localhost:3121"
