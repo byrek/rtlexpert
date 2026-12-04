@@ -22,11 +22,11 @@ from xilinx import (
     xilinx_implement_design,
     xilinx_inspect_project,
     xilinx_program_hw_devices,
+    xilinx_reset_run,
     xilinx_run_hw_ila,
     xilinx_setup_debug,
     xilinx_synth_design,
     xilinx_write_bitstream,
-    xilinx_reset_run,
 )
 
 mcp_app = MCPServer(
@@ -52,8 +52,8 @@ def xilinx_launch_simulation_tool(
     - When `tb_filename` is omitted/empty: runs Verilator lint + Vivado `xvlog` compilation & `xelab` elaboration check on the RTL module alone (`STATUS`).
 
     Args:
-        rtl_filename: Name/path of the implemented RTL module file (.v or .sv) to verify.
-        tb_filename: Optional testbench file (.v, .sv, or .py) in the working directory. Leave empty to run RTL compilation & lint only.
+        rtl_filename: Relative filename of the implemented RTL module (.v or .sv) to verify (e.g., "binary_counter.sv").
+        tb_filename: Optional relative testbench filename (.v, .sv, or .py) in the working directory. Leave empty for RTL check only.
         module_mask: Optional top module identifier (defaults to RTL filename stem).
         toolkit: Verification backend selector ("both", "verilator", or "vivado").
     """
@@ -82,10 +82,10 @@ def xilinx_inspect_project_tool(work_dir: str = ".") -> str:
     """
     Step 0 (Call FIRST): Inspects `work_dir` to discover RTL modules, ports, testbenches, XDC files,
     and the exact completion state ([DONE] / [STALE] / [PENDING]) of all build artifacts in `build/`.
-    Use this instead of `tree`, `cat`, or `read_image` when starting work on an RTL directory.
+    Always pass relative paths (e.g., "."). Use this instead of `tree`, `cat`, or `read_image`.
 
     Args:
-        work_dir: Path to the RTL project directory (defaults to current working directory ".").
+        work_dir: Relative path to the RTL project directory (always pass "." for current directory).
     """
     try:
         return xilinx_inspect_project(work_dir=work_dir)
@@ -95,8 +95,8 @@ def xilinx_inspect_project_tool(work_dir: str = ".") -> str:
 
 @mcp_app.tool(name="xilinx_synth_design")
 def xilinx_synth_design_tool(
-    work_dir: str,
-    top_module: str,
+    work_dir: str = ".",
+    top_module: str = "",
     part: str = "xc7z020clg400-1",
     clock_port: str = "",
     clock_period_ns: float = 10.0,
@@ -107,12 +107,12 @@ def xilinx_synth_design_tool(
     Persists virtual clock constraints in `build/virtual_clock.xdc` if `clock_port` is given and no XDC is provided.
 
     Args:
-        work_dir: Directory containing the RTL source files (.v / .sv).
+        work_dir: Relative path to the project directory (always pass "." for current directory).
         top_module: Name of the top-level RTL module to synthesize.
         part: Target Xilinx FPGA part number (default: "xc7z020clg400-1").
         clock_port: Optional top-level clock port name (e.g., "clk") for virtual `create_clock`.
         clock_period_ns: Virtual clock period in nanoseconds (default: 10.0 = 100 MHz).
-        xdc_filename: Optional XDC constraints file path.
+        xdc_filename: Optional relative XDC constraints filename (e.g., "board.xdc").
     """
     try:
         return xilinx_synth_design(
@@ -129,8 +129,8 @@ def xilinx_synth_design_tool(
 
 @mcp_app.tool(name="xilinx_setup_debug")
 def xilinx_setup_debug_tool(
-    work_dir: str,
-    clk_net: str,
+    work_dir: str = ".",
+    clk_net: str = "",
     debug_nets: str = "",
     sample_depth: int = 1024,
     input_pipe_stages: int = 1,
@@ -142,12 +142,12 @@ def xilinx_setup_debug_tool(
     DO NOT edit .sv/.v files to add `mark_debug` attributes; pass signal names in `debug_nets`.
 
     Args:
-        work_dir: Project working directory containing `build/post_synth.dcp`.
+        work_dir: Relative path to the project directory (always pass "." for current directory).
         clk_net: Sampling clock net name (e.g., "clk_IBUF_BUFG" or "clk" - auto-resolved to global clock buffer).
         debug_nets: Comma-separated signal/net names to probe (e.g., "count, enable, rst_n").
         sample_depth: ILA capture buffer depth (power of 2: 1024, 2048, 4096, etc.; default: 1024).
         input_pipe_stages: Pipeline register stages on ILA probes for timing closure (default: 1).
-        dcp_filename: Input checkpoint path relative to `work_dir` (default: "build/post_synth.dcp").
+        dcp_filename: Relative input checkpoint path (default: "build/post_synth.dcp").
     """
     try:
         return xilinx_setup_debug(
@@ -160,10 +160,9 @@ def xilinx_setup_debug_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_setup_debug`: {str(e)}"
-
 @mcp_app.tool(name="xilinx_implement_design")
 def xilinx_implement_design_tool(
-    work_dir: str,
+    work_dir: str = ".",
     dcp_filename: str = "",
     xdc_filename: str = "",
     allow_unconstrained_pins: bool = False,
@@ -176,9 +175,9 @@ def xilinx_implement_design_tool(
     If DRC UCIO-1 or NSTD-1 fails, STOP and ask the user for the board `.xdc` file.
 
     Args:
-        work_dir: Project working directory containing `build/post_synth.dcp` or `build/post_ila.dcp`.
-        dcp_filename: Optional explicit input checkpoint path. Defaults to `build/post_ila.dcp` if present, else `build/post_synth.dcp`.
-        xdc_filename: Optional XDC constraints file path (auto-loads `*.xdc` in `work_dir` if omitted).
+        work_dir: Relative path to the project directory (always pass "." for current directory).
+        dcp_filename: Optional relative input checkpoint path. Defaults to `build/post_ila.dcp` if present, else `build/post_synth.dcp`.
+        xdc_filename: Optional relative XDC constraints filename (auto-loads `*.xdc` in `work_dir` if omitted).
         allow_unconstrained_pins: User-only override to bypass NSTD-1 / UCIO-1 DRC checks (default: False; NEVER enable automatically).
     """
     try:
@@ -194,7 +193,7 @@ def xilinx_implement_design_tool(
 
 @mcp_app.tool(name="xilinx_write_bitstream")
 def xilinx_write_bitstream_tool(
-    work_dir: str,
+    work_dir: str = ".",
     bit_name: str = "",
     dcp_filename: str = "build/post_route.dcp",
     generate_bit: bool = True,
@@ -210,9 +209,9 @@ def xilinx_write_bitstream_tool(
     STOP immediately and ask the user for the board `.xdc` file or pin assignments.
 
     Args:
-        work_dir: Project working directory containing `build/post_route.dcp`.
+        work_dir: Relative path to the project directory (always pass "." for current directory).
         bit_name: Base filename for output artifacts (defaults to "design_top").
-        dcp_filename: Input routed checkpoint path relative to `work_dir` (default: "build/post_route.dcp").
+        dcp_filename: Relative input routed checkpoint path (default: "build/post_route.dcp").
         generate_bit: Write standard JTAG `.bit` bitstream (default: True).
         generate_bin: Write raw `.bin` bitstream via `-bin_file` for Linux FPGA Manager (default: True).
         generate_ltx: Write `.ltx` debug probes file if ILA/VIO cores are present (default: True).
@@ -235,12 +234,12 @@ def xilinx_write_bitstream_tool(
 
 
 @mcp_app.tool(name="xilinx_get_hw_targets")
-def xilinx_get_hw_targets_tool(hw_server_url: str = "localhost:3121") -> str:
+def xilinx_get_hw_targets_tool(hw_server_url: str = "127.0.0.1:3121") -> str:
     """
     (Vivado `get_hw_targets` / `get_hw_devices`): Scans connected JTAG programmers and AMD/Xilinx FPGA/SoC devices.
 
     Args:
-        hw_server_url: Hardware server host and port (default: "localhost:3121").
+        hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
     """
     try:
         return xilinx_get_hw_targets(hw_server_url=hw_server_url)
@@ -253,7 +252,7 @@ def xilinx_get_hw_ilas_tool(
     target_mask: str = "",
     device_mask: str = "",
     ltx_path: str = "",
-    hw_server_url: str = "localhost:3121",
+    hw_server_url: str = "127.0.0.1:3121",
 ) -> str:
     """
     (Vivado `get_hw_ilas`): Scans a selected Xilinx JTAG target/device for active ILA debug cores and probes.
@@ -261,8 +260,8 @@ def xilinx_get_hw_ilas_tool(
     Args:
         target_mask: Substring or ID of the JTAG target (e.g., "210357A7D00EA"). Leave empty for first target.
         device_mask: Substring or name of the FPGA device (e.g., "xc7z020"). Leave empty to scan all FPGA devices.
-        ltx_path: Optional path to the Vivado debug probes file (.ltx) to resolve signal names.
-        hw_server_url: Hardware server host and port (default: "localhost:3121").
+        ltx_path: Optional relative path to the Vivado debug probes file (e.g., "build/design_top.ltx").
+        hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
     """
     try:
         return xilinx_get_hw_ilas(
@@ -281,18 +280,18 @@ def xilinx_program_hw_devices_tool(
     ltx_path: str = "",
     target_mask: str = "",
     device_mask: str = "",
-    hw_server_url: str = "localhost:3121",
+    hw_server_url: str = "127.0.0.1:3121",
 ) -> str:
     """
     Step 5 (Vivado `program_hw_devices`): Programs the connected AMD/Xilinx FPGA with a `.bit` bitstream
     and attaches `.ltx` debug probes (auto-detected next to `.bit` if `ltx_path` is omitted).
 
     Args:
-        bit_path: Path to the `.bit` bitstream file (e.g., "build/design_top.bit").
-        ltx_path: Optional path to the `.ltx` debug probes file.
+        bit_path: Relative path to the `.bit` bitstream file (e.g., "build/design_top.bit").
+        ltx_path: Optional relative path to the `.ltx` debug probes file (e.g., "build/design_top.ltx").
         target_mask: Optional substring/serial of the JTAG target.
         device_mask: Optional substring of the FPGA device (e.g., "xc7z020"). Skips `arm_dap` automatically.
-        hw_server_url: Hardware server host and port (default: "localhost:3121").
+        hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
     """
     try:
         return xilinx_program_hw_devices(
@@ -315,23 +314,23 @@ def xilinx_run_hw_ila_tool(
     ila_name: str = "hw_ila_1",
     target_mask: str = "",
     device_mask: str = "",
-    hw_server_url: str = "localhost:3121",
+    hw_server_url: str = "127.0.0.1:3121",
     wait_timeout_sec: int = 10,
 ) -> str:
     """
     Step 6 (Vivado `run_hw_ila` / `upload_hw_ila_data`): Arms an ILA core on physical hardware,
-    waits for the trigger (or captures immediately if `trigger_immediate=True`), and returns a Markdown
-    waveform table of captured signal transitions.
+    waits for the trigger (or captures immediately if `trigger_immediate=True`), and returns an ASCII
+    waveform diagram and Markdown table of captured signal transitions.
 
     Args:
-        ltx_path: Path to the `.ltx` probes file (e.g., "build/design_top.ltx") to resolve signal names.
-        trigger_conditions: Comma-separated trigger expressions (e.g., "enable_IBUF == 1, count_OBUF == 4'h3").
+        ltx_path: Relative path to the `.ltx` probes file (e.g., "build/design_top.ltx") to resolve signal names.
+        trigger_conditions: Comma-separated trigger expressions (e.g., "enable_IBUF == 1, count_reg == 4'h3").
         trigger_immediate: If True, triggers immediately (`run_hw_ila -trigger_now`) without waiting for conditions (default: False).
         trigger_position: Sample index of the trigger inside the capture window (default: 16).
         ila_name: ILA core name substring (default: "hw_ila_1").
         target_mask: Optional JTAG target substring.
         device_mask: Optional FPGA device substring (e.g., "xc7z020").
-        hw_server_url: Hardware server host and port (default: "localhost:3121").
+        hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
         wait_timeout_sec: Max seconds to wait for hardware trigger event (default: 10).
     """
     try:
@@ -349,6 +348,7 @@ def xilinx_run_hw_ila_tool(
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_run_hw_ila`: {str(e)}"
 
+
 @mcp_app.tool(name="xilinx_reset_run")
 def xilinx_reset_run_tool(work_dir: str = ".") -> str:
     """
@@ -357,12 +357,13 @@ def xilinx_reset_run_tool(work_dir: str = ".") -> str:
     Use this when you want to force a clean rebuild from scratch.
 
     Args:
-        work_dir: Path to the RTL project directory (defaults to ".").
+        work_dir: Relative path to the RTL project directory (always pass "." for current directory).
     """
     try:
         return xilinx_reset_run(work_dir=work_dir)
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_reset_run`: {str(e)}"
+
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT
