@@ -1,4 +1,3 @@
-# config.py - CHUNK 1
 import os
 from pathlib import Path
 
