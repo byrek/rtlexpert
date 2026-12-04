@@ -1,0 +1,4 @@
+agent/__pycache__
+mcp/__pycache__
+modules
+*.log
