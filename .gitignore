@@ -1,7 +1,0 @@
-.gitignore
-__pycache__/
-*.py[cod]
-*.log
-*.jou
-temp/
-mcp/modules/hw_tools.py
