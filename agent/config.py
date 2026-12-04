@@ -7,23 +7,17 @@ from pathlib import Path
 # 1. LOCAL AI CONTEXT MACHINE (DYNAMIC MULTI-SERVER ORCHESTRATION REGISTER)
 # =====================================================================
 
-# Główny katalog repozytorium modeli lokalnych na dysku NVMe hosta
+# Path to your local repository with models:
 MODELS_ROOT = Path("/opt/ai-models/GGUF")
 
-# Ścieżka do skompilowanego silnika binarnego llama-server
+# Path to your llama-server. If it's installed in system, it's ok to leave it as below:
 LLAMA_SERVER_BIN = "llama-server"
 
 HARDWARE_MODEL_REGISTRY = {
     "agent_goose": {
-        #"model_path" : MODELS_ROOT / "GLM-4.7-Flash.F16.gguf",
-        #"model_path" : MODELS_ROOT / "Qwen2.5-Coder-32B-Instruct-Q8_0.gguf",
-        #"model_path" : MODELS_ROOT / "DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf",
-#        "model_path" : MODELS_ROOT / "Qwen3.8-27B-UD-Q8_K_L.gguf",
         "model_path": MODELS_ROOT / "GLM-4.7-Flash.Q8.gguf",
-        "lora_path": MODELS_ROOT / "glm47-rtl-sft-dpo/glm47-rtl-sft-dpo-final.gguf",  # ustaw None, aby uruchomić bazę bez LoRA#        "lora_scale": 1.0,   
-        #"model_path": MODELS_ROOT / "GLM-4.7-Flash-Q5_K_M.gguf",
-        #"model_path": MODELS_ROOT / "GLM-4.7-Flash_IQ4_XS.gguf",
-
+        "lora_path": MODELS_ROOT / "glm47-rtl-sft-dpo/glm47-rtl-sft-dpo-final.gguf",    
+        "lora_scale": 1.0,   # set scaling to none if you don't use LoRA
         "port": 18473,
         "url": "http://localhost:18473/v1/chat/completions",
         "args": [

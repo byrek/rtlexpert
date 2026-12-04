@@ -1,8 +1,16 @@
+# Paths
+To begin, you must export in advance:
+```
+source /path/to/Python venv/bin/activate
+source /path/to/Vivado/settings64.sh
+```
+
 ## Local LLM Server & Goose Agent Setup
 
 ### 1. Starting the Local LLM Backend (`llama-server`)
 
 The agent runs against a local `llama.cpp` (`llama-server`) instance managed by the orchestrator script.
+The script can be  easily expanded to another models that the MCP tools might reuqire in the future. Keeping the llama-server instance running prevents cold start delays.
 
 #### Model & Server Configuration (`config.py`)
 * **Base Model:** `/path/to/your/model/GLM-4.7-Flash.Q8.gguf`

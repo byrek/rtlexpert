@@ -1,0 +1,26 @@
+#-----------------------------------------------------------
+# Vivado v2025.1 (64-bit)
+# SW Build 6140274 on Wed May 21 22:58:25 MDT 2025
+# IP Build 6138677 on Thu May 22 03:10:11 MDT 2025
+# SharedData Build 6139179 on Tue May 20 17:58:58 MDT 2025
+# Start of session at: Fri Dec  4 18:20:49 2026
+# Process ID         : 2063037
+# Current directory  : /home/byrek/Xilinx/Goose/rtlexpert/mcp
+# Command line       : vivado -mode tcl open_hw_manager
+# Log file           : /home/byrek/Xilinx/Goose/rtlexpert/mcp/vivado.log
+# Journal file       : /home/byrek/Xilinx/Goose/rtlexpert/mcp/vivado.jou
+# Running On         : crystal
+# Platform           : Debian
+# Operating System   : Debian GNU/Linux 13 (trixie)
+# Processor Detail   : Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz
+# CPU Frequency      : 3600.016 MHz
+# CPU Physical cores : 10
+# CPU Logical cores  : 20
+# Host memory        : 50326 MB
+# Swap memory        : 204685 MB
+# Total Virtual      : 255011 MB
+# Available Virtual  : 229790 MB
+#-----------------------------------------------------------
+open_project open_hw_manager
+connect_hw_server -allow_non_jtag
+get_hw_targets
