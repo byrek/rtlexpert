@@ -27,6 +27,8 @@ from xilinx import (
     xilinx_setup_debug,
     xilinx_synth_design,
     xilinx_write_bitstream,
+    xilinx_get_debug_cores,
+
 )
 
 mcp_app = MCPServer(
@@ -92,12 +94,11 @@ def xilinx_inspect_project_tool(work_dir: str = ".") -> str:
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_inspect_project`: {str(e)}"
 
-
 @mcp_app.tool(name="xilinx_synth_design")
 def xilinx_synth_design_tool(
+    top_module: str,
+    part: str,
     work_dir: str = ".",
-    top_module: str = "",
-    part: str = "xc7z020clg400-1",
     clock_port: str = "",
     clock_period_ns: float = 10.0,
     xdc_filename: str = "",
@@ -107,18 +108,21 @@ def xilinx_synth_design_tool(
     Persists virtual clock constraints in `build/virtual_clock.xdc` if `clock_port` is given and no XDC is provided.
 
     Args:
+        top_module: Name of the top-level RTL module to synthesize (required).
+        part: Exact target Xilinx FPGA part number including package and speed grade, e.g. "xc7z020clg484-1" (required; never guess).
         work_dir: Relative path to the project directory (always pass "." for current directory).
-        top_module: Name of the top-level RTL module to synthesize.
-        part: Target Xilinx FPGA part number (default: "xc7z020clg400-1").
         clock_port: Optional top-level clock port name (e.g., "clk") for virtual `create_clock`.
         clock_period_ns: Virtual clock period in nanoseconds (default: 10.0 = 100 MHz).
         xdc_filename: Optional relative XDC constraints filename (e.g., "board.xdc").
     """
+    if not part or not part.strip():
+        return "STATUS: ERROR - `part` is required (e.g., 'xc7z020clg484-1'). Ask the user for the exact FPGA part and package."
+
     try:
         return xilinx_synth_design(
             work_dir=work_dir,
             top_module=top_module,
-            part=part,
+            part=part.strip(),
             clock_port=clock_port,
             clock_period_ns=clock_period_ns,
             xdc_filename=xdc_filename,
@@ -364,6 +368,24 @@ def xilinx_reset_run_tool(work_dir: str = ".") -> str:
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_reset_run`: {str(e)}"
 
+@mcp_app.tool(name="xilinx_get_debug_cores")
+def xilinx_get_debug_cores_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+) -> str:
+    """
+    (Vivado `get_debug_cores` / `get_debug_ports`): Inspects a synthesized or routed `.dcp` checkpoint
+    to verify `dbg_hub` and `u_ila_*` instances, their connected clock nets, and `C_USER_SCAN_CHAIN`.
+    Always pass relative paths (e.g., `work_dir="."`, `dcp_filename="build/post_route.dcp"`).
+
+    Args:
+        work_dir: Relative path to the project directory (default: ".").
+        dcp_filename: Relative path to the `.dcp` checkpoint file (default: "build/post_route.dcp").
+    """
+    try:
+        return xilinx_get_debug_cores(work_dir=work_dir, dcp_filename=dcp_filename)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_get_debug_cores`: {str(e)}"
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT

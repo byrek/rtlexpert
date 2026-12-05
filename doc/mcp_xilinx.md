@@ -2,11 +2,13 @@
 
 The `xilinx` module provides atomic, checkpoint-driven MCP tools aligned 1:1 with native **AMD/Xilinx Vivado TCL** commands. All intermediate Design Checkpoints (`.dcp`), reports (`.rpt`), logs (`.log`), and output artifacts (`.bit`, `.bin`, `.ltx`, `.xsa`) are isolated inside `<work_dir>/build/`.
 
+> **Path & DPO Trajectory Hygiene:** All MCP tools enforce relative paths (e.g., `work_dir="."`, `bit_path="build/design_top.bit"`) and automatically sanitize tool outputs and Vivado diagnostics to strip machine-specific absolute home prefixes. Built-in path resolution also repairs common local-LLM BPE tokenizer space artifacts.
+
 ### Pipeline Architecture
 
 ```text
 [Step 0] xilinx_inspect_project     ──► Discovers RTL/TB/XDC files & build state (DONE / STALE / PENDING)
-         xilinx_reset_run           ──► Cleans `<work_dir>/build/` while preserving RTL & XDC sources
+         xilinx_reset_run           ──► Cleans `build/` while preserving RTL & XDC sources
    │
 [Step 1] xilinx_synth_design        ──► Non-project `synth_design` -> build/post_synth.dcp
    │
@@ -18,7 +20,7 @@ The `xilinx` module provides atomic, checkpoint-driven MCP tools aligned 1:1 wit
    │
 [Step 5] xilinx_program_hw_devices  ──► JTAG programming (`program_hw_devices`) + attaches `.ltx` probes
    │
-[Step 6] xilinx_run_hw_ila          ──► Arms ILA trigger (`run_hw_ila`), uploads buffer & returns waveform table
+[Step 6] xilinx_run_hw_ila          ──► Arms ILA trigger (`run_hw_ila`), uploads buffer & renders ASCII waveform + table
 ```
 
 ---
@@ -29,9 +31,9 @@ Fast pure-Python inspection of `work_dir`. Parses RTL module headers and port li
 
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :---: | :--- | :--- |
-| `work_dir` | `string` | No | `"."` | Path to the RTL project directory. |
+| `work_dir` | `string` | No | `"."` | Relative path to the RTL project directory (always pass `"."` for current directory). |
 
-* **Returns (`STATUS: PASS`):** Recommended next action, per-stage status (`Step 1`–`Step 4`), parsed RTL modules/ports, testbench list, XDC status, and existing artifacts in `build/`.
+* **Returns (`STATUS: PASS`):** Recommended next action, per-stage status (`Step 1`–`Step 4`), parsed RTL modules/ports, testbench list, XDC status, and existing relative artifact paths in `build/`.
 
 ---
 
@@ -41,7 +43,7 @@ Safely deletes all generated build checkpoints, reports, logs, and bitstream/XSA
 
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :---: | :--- | :--- |
-| `work_dir` | `string` | No | `"."` | Path to the RTL project directory. |
+| `work_dir` | `string` | No | `"."` | Relative path to the RTL project directory (always pass `"."` for current directory). |
 
 * **Returns (`STATUS: PASS`):** Count of removed items from `build/` and confirmation that source files were preserved.
 
@@ -53,30 +55,125 @@ Synthesizes all non-testbench `.v` and `.sv` files in `work_dir` in non-project 
 
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :---: | :--- | :--- |
-| `work_dir` | `string` | **Yes** | — | Directory containing synthesizable `.v`/`.sv` files (`tb_*` files are excluded). |
 | `top_module` | `string` | **Yes** | — | Top-level RTL module name. |
+| `work_dir` | `string` | No | `"."` | Relative directory path containing synthesizable `.v`/`.sv` files (`tb_*` files are excluded). |
 | `part` | `string` | No | `"xc7z020clg400-1"` | Target AMD/Xilinx FPGA/SoC part identifier. |
 | `clock_port` | `string` | No | `""` | Optional top-level clock port name (e.g., `"clk"`) for virtual `create_clock`. |
 | `clock_period_ns` | `float` | No | `10.0` | Virtual clock period in nanoseconds. |
-| `xdc_filename` | `string` | No | `""` | Optional `.xdc` constraints file path. |
-| `timeout_seconds` | `integer` | No | `300` | Maximum execution time in seconds. |
+| `xdc_filename` | `string` | No | `""` | Optional relative `.xdc` constraints file path (e.g., `"board.xdc"`). |
 
-* **Returns (`STATUS: PASS`):** Paths to `build/post_synth.dcp` and `build/synth.log`, timing estimate (`WNS`/`TNS`), resource utilization (`LUT`, `FF`, `BRAM`, `DSP`), critical warnings, and exact fabric net names (`SYNTH_CLOCK_NETS`, `SYNTH_PROBEABLE_NETS`) for `xilinx_setup_debug`.
+* **Returns (`STATUS: PASS`):** Relative paths to `build/post_synth.dcp` and `build/synth.log`, timing estimate (`WNS`/`TNS`), resource utilization (`LUT`, `FF`, `BRAM`, `DSP`), sanitized critical warnings, and exact fabric net names (`SYNTH_CLOCK_NETS`, `SYNTH_PROBEABLE_NETS`) for `xilinx_setup_debug`.
 
 ---
 
 ### 4. `xilinx_setup_debug` *(Step 2 — Vivado `create_debug_core` / `implement_debug_core`)*
 
-Opens `build/post_synth.dcp`, instantiates an ILA debug core (`u_ila_0`), connects both `u_ila_0/clk` and `dbg_hub/clk`, groups bus bits into vector probes, and saves `build/post_ila.dcp`. Automatically resolves top-level port names (e.g., `count`, `enable`) to internal fabric nets (`count_OBUF[*]`, `enable_IBUF`).
+Opens `build/post_synth.dcp`, instantiates an ILA debug core (`u_ila_0`), connects both `u_ila_0/clk` and `dbg_hub/clk`, groups bus bits into vector probes, and saves `build/post_ila.dcp`. Automatically resolves top-level port names (e.g., `count`, `enable`) to internal fabric nets (`count_reg[*]`, `enable_IBUF`).
 
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :---: | :--- | :--- |
-| `work_dir` | `string` | **Yes** | — | Project working directory containing `build/post_synth.dcp`. |
 | `clk_net` | `string` | **Yes** | — | Sampling clock net name (e.g., `"clk_IBUF_BUFG"` or `"clk"`). |
+| `work_dir` | `string` | No | `"."` | Relative project working directory containing `build/post_synth.dcp`. |
 | `debug_nets` | `string` | No | `""` | Comma-separated net names to probe (e.g., `"count, enable, rst_n"`). Uses existing `MARK_DEBUG` nets if omitted. |
 | `sample_depth` | `integer` | No | `1024` | ILA capture buffer depth (power of 2: `1024` to `131072`). |
 | `input_pipe_stages` | `integer` | No | `1` | Pipeline register stages on ILA probes for timing closure. |
-| `dcp_filename` | `string` | No | `"build/post_synth.dcp"` | Input checkpoint path relative to `work_dir`. |
-| `timeout_seconds` | `integer` | No | `300` | Maximum execution time in seconds. |
+| `dcp_filename` | `string` | No | `"build/post_synth.dcp"` | Relative input checkpoint path. |
 
-* **Returns (`STATUS: PASS`):** Path to `build/post_ila.dcp` and `build/setup_debug.log`, resolved sampling clock (`ILA_RESOLVED_CLK`), and per-probe mapping table (`u_ila_0/probeN <- <net> (width=<bits>)`).
+* **Returns (`STATUS: PASS`):** Relative paths to `build/post_ila.dcp` and `build/setup_debug.log`, resolved sampling clock (`ILA_RESOLVED_CLK`), and per-probe mapping table (`u_ila_0/probeN <- <net> (width=<bits>)`).
+
+---
+
+### 5. `xilinx_implement_design` *(Step 3 — Vivado `opt_design` → `place_design` → `route_design`)*
+
+Opens `build/post_ila.dcp` (if present) or `build/post_synth.dcp`, runs physical optimization, placement, and routing (`opt_design`, `place_design`, `route_design`), and saves `build/post_route.dcp`. Automatically loads `*.xdc` from `work_dir` or falls back to `build/virtual_clock.xdc` so post-route timing closure is evaluated.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project working directory containing `build/post_synth.dcp` or `build/post_ila.dcp`. |
+| `dcp_filename` | `string` | No | `""` | Optional relative input checkpoint path. Defaults to `build/post_ila.dcp` if present, else `build/post_synth.dcp`. |
+| `xdc_filename` | `string` | No | `""` | Optional relative `.xdc` constraints filename (auto-loads `*.xdc` in `work_dir` if omitted). |
+| `allow_unconstrained_pins` | `boolean` | No | `false` | User-only override to downgrade `NSTD-1` / `UCIO-1` DRC checks to warnings (never enabled automatically). |
+
+* **Returns (`STATUS: PASS`):** Relative paths to `build/post_route.dcp` and `build/implement.log`, post-route timing closure (`MET` / `VIOLATED` with `WNS`/`TNS`), post-route resource utilization (`LUT`, `FF`, `BRAM`, `DSP`), and sanitized critical warnings.
+
+---
+
+### 6. `xilinx_write_bitstream` *(Step 4 — Vivado `write_bitstream` / `write_debug_probes` / `write_hw_platform`)*
+
+Opens `build/post_route.dcp` and exports hardware configuration and debug artifacts into `build/`: standard JTAG bitstream (`.bit`), raw binary bitstream via `-bin_file` (`.bin`), ILA/VIO debug probes (`.ltx`), and optional fixed hardware platform archive (`.xsa`).
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project working directory containing `build/post_route.dcp`. |
+| `bit_name` | `string` | No | `""` | Base filename for generated artifacts (defaults to `"design_top"`). |
+| `dcp_filename` | `string` | No | `"build/post_route.dcp"` | Relative input routed checkpoint path. |
+| `generate_bit` | `boolean` | No | `true` | Write standard JTAG `.bit` bitstream. |
+| `generate_bin` | `boolean` | No | `true` | Write raw `.bin` bitstream for Linux FPGA Manager. |
+| `generate_ltx` | `boolean` | No | `true` | Write `.ltx` debug probes file when debug cores exist in the design. |
+| `export_xsa` | `boolean` | No | `false` | Export fixed `.xsa` hardware platform archive (for PetaLinux / Vitis). |
+| `allow_unconstrained_pins` | `boolean` | No | `false` | User-only override to downgrade `NSTD-1` / `UCIO-1` DRC checks to warnings. |
+
+* **Returns (`STATUS: PASS`):** Relative path to `build/bitstream.log` and a list of generated artifacts with file sizes in KB.
+
+---
+
+### 7. `xilinx_get_hw_targets` *(Vivado `get_hw_targets` / `get_hw_devices`)*
+
+Connects to the running Xilinx `hw_server` instance and enumerates all connected JTAG programmers (`HW_TARGET`) along with the physical FPGA and SoC TAP devices (`HW_DEVICE`) visible on each scan chain.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `hw_server_url` | `string` | No | `"127.0.0.1:3121"` | Host and port of the Xilinx Hardware Server (`hw_server`). |
+
+* **Returns (`STATUS: PASS`):** Detected JTAG target URIs and device part identifiers (e.g., `xc7z020`, `arm_dap`).
+
+---
+
+### 8. `xilinx_get_hw_ilas` *(Vivado `get_hw_ilas`)*
+
+Opens a selected JTAG target, attaches optional `.ltx` probe definitions, refreshes the programmable FPGA device (automatically skipping `arm_dap`), and lists all active ILA cores, their capture status, sample depth, and probe widths.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `target_mask` | `string` | No | `""` | Substring or serial ID of the JTAG target (e.g., `"210357A7D00EA"`). Uses the first target if empty. |
+| `device_mask` | `string` | No | `""` | Substring or part name of the FPGA device (e.g., `"xc7z020"`). Scans all programmable devices if empty. |
+| `ltx_path` | `string` | No | `""` | Optional relative path to the `.ltx` debug probes file (e.g., `"build/design_top.ltx"`). |
+| `hw_server_url` | `string` | No | `"127.0.0.1:3121"` | Host and port of the Xilinx Hardware Server. |
+
+* **Returns (`STATUS: PASS`):** Active `HW_ILA` instances, `STATUS`, `DEPTH`, and `ILA_PROBE` names/widths (or `ILA_NONE` if the ILA sampling clock is not toggling on hardware).
+
+---
+
+### 9. `xilinx_program_hw_devices` *(Step 5 — Vivado `program_hw_devices`)*
+
+Programs the target AMD/Xilinx FPGA over JTAG with a `.bit` bitstream (automatically skipping `arm_dap` on Zynq SoCs), attaches `.ltx` debug probes (auto-detected alongside `.bit` if `ltx_path` is omitted), verifies `BIT14_DONE_PIN`, and reports detected ILA cores.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `bit_path` | `string` | **Yes** | — | Relative path to the `.bit` bitstream file (e.g., `"build/design_top.bit"`). |
+| `ltx_path` | `string` | No | `""` | Optional relative path to the `.ltx` debug probes file (e.g., `"build/design_top.ltx"`). |
+| `target_mask` | `string` | No | `""` | Optional JTAG target substring/serial filter. |
+| `device_mask` | `string` | No | `""` | Optional FPGA device substring filter (e.g., `"xc7z020"`). |
+| `hw_server_url` | `string` | No | `"127.0.0.1:3121"` | Host and port of the Xilinx Hardware Server. |
+
+* **Returns (`STATUS: PASS`):** Confirmation of device programming (`DONE_PIN=1`), attached probes filename, and count/status of active `HW_ILA` cores.
+
+---
+
+### 10. `xilinx_run_hw_ila` *(Step 6 — Vivado `run_hw_ila` / `wait_on_hw_ila` / `upload_hw_ila_data`)*
+
+Arms an ILA debug core on physical hardware, waits for the configured trigger condition (or captures immediately with `trigger_immediate=True`), uploads the sample buffer, and formats the captured transitions as both a **Unicode digital ASCII timing diagram** and a **Markdown sample table**.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `ltx_path` | `string` | No | `""` | Relative path to the `.ltx` probes file (e.g., `"build/design_top.ltx"`) to resolve signal names. |
+| `trigger_conditions` | `string` | No | `""` | Comma-separated trigger expressions (e.g., `"enable_IBUF == 1, count_reg == 4'h3"`). |
+| `trigger_immediate` | `boolean` | No | `false` | Trigger immediately (`run_hw_ila -trigger_now`) without waiting for trigger conditions. |
+| `trigger_position` | `integer` | No | `16` | Sample index of the trigger event inside the capture buffer. |
+| `ila_name` | `string` | No | `"hw_ila_1"` | Substring filter for selecting the target ILA core. |
+| `target_mask` | `string` | No | `""` | Optional JTAG target substring filter. |
+| `device_mask` | `string` | No | `""` | Optional FPGA device substring filter (e.g., `"xc7z020"`). |
+| `hw_server_url` | `string` | No | `"127.0.0.1:3121"` | Host and port of the Xilinx Hardware Server. |
+| `wait_timeout_sec` | `integer` | No | `10` | Maximum seconds to wait for the hardware trigger event. |
+
+* **Returns (`STATUS: PASS`):** Total captured sample count, a 24-cycle Unicode digital waveform diagram (` ```text ... ``` `), and a Markdown table of sampled signal values (up to 40 rows).
