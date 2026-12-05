@@ -56,9 +56,9 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
             if is_single_bit:
                 bit = v.lower()
                 if bit == "1":
-                    wave_chars.append("┌───" if prev == "0" else "────")
+                    wave_chars.append("/---" if prev == "0" else "----")
                 elif bit == "0":
-                    wave_chars.append("└───" if prev == "1" else "____")
+                    wave_chars.append("\\___" if prev == "1" else "____")
                 else:
                     wave_chars.append("xxxx")
                 prev = bit
@@ -72,9 +72,7 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
                     wave_chars.append("====")
                 prev = v
 
-
         lines.append(f"{sig_name.ljust(label_width)} | " + "".join(wave_chars))
-
     return "```text\n" + "\n".join(lines) + "\n```"
 
 
