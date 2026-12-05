@@ -1,5 +1,5 @@
 # Paths
-To begin, you must export in advance:
+Prior you call an agent, you must source the following first:
 ```
 $source /path/to/Python venv/bin/activate
 $source /path/to/Vivado/settings64.sh
@@ -83,4 +83,4 @@ providers:
    ```text
    show mcp tools
    ```
-3. Verify that **`rtl-expert__run_vivado_simulation`** is listed and ready.
+3. Verify that **`rtlexpert__(tools)`** are listed and ready.
