@@ -308,7 +308,6 @@ def xilinx_program_hw_devices_tool(
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_program_hw_devices`: {str(e)}"
 
-
 @mcp_app.tool(name="xilinx_run_hw_ila")
 def xilinx_run_hw_ila_tool(
     ltx_path: str = "",
@@ -325,13 +324,14 @@ def xilinx_run_hw_ila_tool(
     Step 6 (Vivado `run_hw_ila` / `upload_hw_ila_data`): Arms an ILA core on physical hardware,
     waits for the trigger (or captures immediately if `trigger_immediate=True`), and returns an ASCII
     waveform diagram and Markdown table of captured signal transitions.
+    Tip: Call `xilinx_get_hw_ilas` first if you do not know the exact probe names or supported trigger capabilities.
 
     Args:
         ltx_path: Relative path to the `.ltx` probes file (e.g., "build/design_top.ltx") to resolve signal names.
-        trigger_conditions: Comma-separated trigger expressions (e.g., "enable_IBUF == 1, count_reg == 4'h3").
+        trigger_conditions: Comma-separated AND-combined hardware trigger expressions using exact probe names from `xilinx_get_hw_ilas` (e.g., "enable_IBUF == 1'b1, count_reg == 4'h5"). Supported operators: ==, !=, <, >, <=, >=. Supported value formats: Verilog literals (1'b1, 4'hA, 8'd10) or plain binary/hex/int. Leave empty when `trigger_immediate=True`.
         trigger_immediate: If True, triggers immediately (`run_hw_ila -trigger_now`) without waiting for conditions (default: False).
-        trigger_position: Sample index of the trigger inside the capture window (default: 16).
-        ila_name: ILA core name substring (default: "hw_ila_1").
+        trigger_position: Sample index of the trigger inside the capture window, 0 to DATA_DEPTH-1 (default: 16).
+        ila_name: Exact ILA core name (default: "hw_ila_1").
         target_mask: Optional JTAG target substring.
         device_mask: Optional FPGA device substring (e.g., "xc7z020").
         hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").

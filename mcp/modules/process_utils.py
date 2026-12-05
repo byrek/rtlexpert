@@ -44,3 +44,18 @@ def kill_all_hung_simulators() -> None:
             subprocess.run(["killall", "-9", proc_name], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         except Exception:
             pass
+def kill_hung_hw_daemons(kill_hw_server: bool = False) -> None:
+    """
+    Sweeps orphaned Xilinx `cs_server` and `xsdb` background daemons that hold
+    stale JTAG/ILA debug core locks between batch Vivado runs.
+    By default preserves `hw_server` unless `kill_hw_server=True`.
+    """
+    daemons = ["cs_server", "xsdb"]
+    if kill_hw_server:
+        daemons.append("hw_server")
+
+    for proc_name in daemons:
+        try:
+            subprocess.run(["killall", "-9", proc_name], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        except Exception:
+            pass

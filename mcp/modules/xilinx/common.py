@@ -9,7 +9,9 @@ for p in (str(PROJECT_ROOT), str(MODULES_DIR)):
         sys.path.insert(0, p)
 
 from path_utils import rel_path, resolve_llm_path, sanitize_project_prefix
+from process_utils import kill_hung_hw_daemons
 from rtl_tools import _run_cmd_pgid, get_vivado_env
+from process_utils import kill_hung_hw_daemons
 
 
 def _extract_vivado_diagnostics(

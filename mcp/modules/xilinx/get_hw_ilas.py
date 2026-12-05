@@ -71,21 +71,31 @@ foreach dev $devices {{
     }}
     current_hw_device $dev
     {ltx_setup}
-    refresh_hw_device -update_hw_probes false $dev
+    refresh_hw_device $dev
     puts "HW_DEVICE: $dev (PART=$part)"
 
     set ilas [get_hw_ilas -of_objects $dev]
     if {{[llength $ilas] == 0}} {{
         puts "  ILA_NONE: No active ILA cores detected on $dev."
     }} else {{
-        foreach ila $ilas {{
-            set status [get_property STATUS.CAPTURE_STATUS $ila]
-            set depth [get_property CONTROL.DATA_DEPTH $ila]
+                foreach ila $ilas {{
+            set depth ""
+            set max_depth ""
+            set trig_mode ""
+            set trig_cond ""
+            set cap_mode ""
+            catch {{set depth [get_property CONTROL.DATA_DEPTH $ila]}}
+            catch {{set max_depth [get_property STATIC.MAX_DATA_DEPTH $ila]}}
+            catch {{set trig_mode [get_property CONTROL.TRIGGER_MODE $ila]}}
+            catch {{set trig_cond [get_property CONTROL.TRIGGER_CONDITION $ila]}}
+            catch {{set cap_mode [get_property CONTROL.CAPTURE_MODE $ila]}}
             set probes [get_hw_probes -of_objects $ila]
-            puts "  HW_ILA: $ila (STATUS=$status, DEPTH=$depth, PROBES=[llength $probes])"
+            puts "  HW_ILA: $ila (DEPTH=$depth/$max_depth, TRIGGER_MODE=$trig_mode, TRIGGER_CONDITION=$trig_cond, CAPTURE_MODE=$cap_mode, PROBES=[llength $probes])"
             foreach p $probes {{
                 set width [get_property WIDTH $p]
-                puts "    ILA_PROBE: $p (WIDTH=$width)"
+                set is_trig ""
+                catch {{set is_trig [get_property IS_TRIGGER $p]}}
+                puts "    ILA_PROBE: $p (WIDTH=$width, CAN_TRIGGER=$is_trig)"
             }}
         }}
     }}

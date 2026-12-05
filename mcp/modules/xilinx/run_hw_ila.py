@@ -9,6 +9,7 @@ from .common import (
     _format_vivado_failure,
     _run_cmd_pgid,
     get_vivado_env,
+    kill_hung_hw_daemons,
     resolve_llm_path,
 )
 
@@ -21,7 +22,6 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
     if not header_cols or not rows:
         return ""
 
-    # Skip Vivado metadata columns ("Sample in Buffer", "Sample in Window", "TRIGGER")
     skip_prefixes = ("sample in ", "trigger")
     sig_indices = [
         i for i, name in enumerate(header_cols)
@@ -33,18 +33,14 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
     trimmed_rows = rows[:max_samples]
     n_samples = len(trimmed_rows)
 
-    # Shorten long hierarchical probe names to the leaf segment (e.g., u_dut/count_reg[3:0] -> count_reg[3:0])
     short_names = [header_cols[i].split("/")[-1] for i in sig_indices]
     label_width = max(max((len(s) for s in short_names), default=6), 6)
 
-    # Sample index axis (every 4 clock cycles)
     tick_line = " " * (label_width + 3)
     for idx in range(n_samples):
         if idx % 4 == 0:
             lbl = str(idx)
             tick_line += lbl.ljust(4)
-        elif idx % 4 > 0 and len(tick_line) < label_width + 3 + (idx + 1) * 4:
-            pass
     tick_line = tick_line[: label_width + 3 + n_samples * 4]
     sep_line = "-" * label_width + "-+-" + "-" * (n_samples * 4)
 
@@ -52,7 +48,6 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
 
     for col_idx, sig_name in zip(sig_indices, short_names):
         vals = [r[col_idx].strip() if col_idx < len(r) else "x" for r in trimmed_rows]
-        # Detect single-bit signals (all values in 0/1/x/z) vs multi-bit buses
         is_single_bit = all(v.lower() in ("0", "1", "x", "z") for v in vals)
 
         wave_chars = []
@@ -61,22 +56,22 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
             if is_single_bit:
                 bit = v.lower()
                 if bit == "1":
-                    wave_chars.append("╱▔▔▔" if prev == "0" else "▔▔▔▔")
+                    wave_chars.append("┌───" if prev == "0" else "────")
                 elif bit == "0":
-                    wave_chars.append("╲▁▁▁" if prev == "1" else "▁▁▁▁")
+                    wave_chars.append("└───" if prev == "1" else "____")
                 else:
                     wave_chars.append("xxxx")
                 prev = bit
             else:
-                # Multi-bit bus (e.g., hex/dec)
                 disp = v[:3]
                 if prev is None:
                     wave_chars.append(f"={disp}".ljust(4, "="))
                 elif v != prev:
-                    wave_chars.append(f"╳{disp}".ljust(4, "="))
+                    wave_chars.append(f"X{disp}".ljust(4, "="))
                 else:
                     wave_chars.append("====")
                 prev = v
+
 
         lines.append(f"{sig_name.ljust(label_width)} | " + "".join(wave_chars))
 
@@ -108,16 +103,21 @@ def xilinx_run_hw_ila(
         resolved_ltx = resolve_llm_path(ltx_path)
         if not resolved_ltx.is_file():
             return f"STATUS: ERROR - Debug probes (.ltx) file not found: {ltx_path}"
-        ltx_cmd = f'set_property PROBES.FILE "{resolved_ltx}" $target_dev'
+        ltx_cmd = (
+            f'set_property PROBES.FILE "{resolved_ltx}" $target_dev\n'
+            f'set_property FULL_PROBES.FILE "{resolved_ltx}" $target_dev'
+        )
 
-    # Parse trigger conditions (e.g., "enable_IBUF == 1, count_reg == 4'h5")
-    trig_tcl_lines = ["reset_hw_ila -trigger [get_hw_ilas $ila]"]
+    trig_tcl_lines = [
+        "current_hw_ila $ila",
+        "reset_hw_ila [get_hw_ilas $ila]",
+        "set_property CONTROL.TRIGGER_CONDITION AND $ila",
+    ]
+
     if trigger_immediate:
-        trig_tcl_lines.append("set_property CONTROL.TRIGGER_CONDITION ALWAYS [get_hw_ilas $ila]")
         trig_tcl_lines.append("set run_flags {-trigger_now}")
     else:
-        trig_tcl_lines.append("set_property CONTROL.TRIGGER_CONDITION AND [get_hw_ilas $ila]")
-        trig_tcl_lines.append(f"set_property CONTROL.TRIGGER_POSITION {trigger_position} [get_hw_ilas $ila]")
+        trig_tcl_lines.append(f"set_property CONTROL.TRIGGER_POSITION {trigger_position} $ila")
         trig_tcl_lines.append('set run_flags ""')
         if trigger_conditions and trigger_conditions.strip():
             for cond in trigger_conditions.split(","):
@@ -137,6 +137,8 @@ def xilinx_run_hw_ila(
     trig_block = "\n".join(trig_tcl_lines)
     target_filter = f"*{target_mask.strip()}*" if target_mask.strip() else "*"
     device_filter = f"*{device_mask.strip()}*" if device_mask.strip() else "*"
+    kill_hung_hw_daemons()
+
     with tempfile.TemporaryDirectory(prefix="rtl_ila_cap_") as tmp_dir:
         work_dir = Path(tmp_dir)
         csv_path = work_dir / "ila_capture.csv"
@@ -177,19 +179,18 @@ if {{$target_dev eq ""}} {{
 
 current_hw_device $target_dev
 {ltx_cmd}
-refresh_hw_device -update_hw_probes false $target_dev
+refresh_hw_device $target_dev
 
-set ilas [get_hw_ilas -of_objects $target_dev "*{ila_name}*"]
-if {{[llength $ilas] == 0}} {{
-    set ilas [get_hw_ilas -of_objects $target_dev]
-}}
-if {{[llength $ilas] == 0}} {{
-    puts "ERROR: No ILA cores detected on $target_dev (verify bitstream is loaded and ILA clock is toggling)."
+set ilas [get_hw_ilas -quiet -of_objects $target_dev "{ila_name}"]
+
+if {{[llength $ilas] != 1}} {{
+    puts "ERROR: Exact ILA core '$ila_name' not found on $target_dev (found: [get_hw_ilas -quiet -of_objects $target_dev])."
     close_hw_target $target
     disconnect_hw_server
     close_hw_manager
     exit 1
 }}
+
 
 set ila [lindex $ilas 0]
 puts "CAP_ILA: $ila (DEPTH=[get_property CONTROL.DATA_DEPTH $ila])"
@@ -202,12 +203,8 @@ if {{$run_flags eq "-trigger_now"}} {{
     run_hw_ila $ila
 }}
 
-wait_on_hw_ila -timeout {wait_timeout_sec} $ila
-set cap_status [get_property STATUS.CAPTURE_STATUS $ila]
-puts "CAP_STATUS: $cap_status"
-
-if {{$cap_status ne "FULL"}} {{
-    puts "CAP_TIMEOUT: ILA did not trigger within {wait_timeout_sec}s (STATUS=$cap_status). Check if clock is toggling or use trigger_immediate=True."
+if {{[catch {{wait_on_hw_ila -timeout {wait_timeout_sec} $ila}} wait_err]}} {{
+    puts "CAP_TIMEOUT: ILA did not trigger within {wait_timeout_sec}s ($wait_err). Check if clock is toggling or use trigger_immediate=True."
     close_hw_target $target
     disconnect_hw_server
     close_hw_manager
@@ -240,13 +237,11 @@ exit 0
                 hub_diag = _detect_hw_clock_or_hub_issue(raw_out)
                 return _format_vivado_failure("run_hw_ila", raw_out, tcl_path) + hub_diag
 
-            # Format captured CSV into a concise Markdown table and ASCII waveform for the agent
             csv_lines = [l.strip() for l in csv_path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
             if len(csv_lines) < 2:
                 return "STATUS: PASS - ILA triggered, but captured CSV buffer was empty."
 
             header_cols = [c.strip() for c in csv_lines[0].split(",")]
-            # Skip Vivado radix metadata row if present (e.g., "Radix - Unsigned")
             data_start = 2 if len(csv_lines) > 2 and csv_lines[1].startswith("Radix") else 1
             sample_rows = csv_lines[data_start : data_start + max_rows]
 

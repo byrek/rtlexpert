@@ -105,8 +105,11 @@ puts "PROG_DEVICE: $target_dev (PART=[get_property PART $target_dev], DONE_PIN=$
 set ilas [get_hw_ilas -of_objects $target_dev]
 puts "PROG_DETECTED_ILAS: [llength $ilas]"
 foreach ila $ilas {{
-    puts "  HW_ILA: $ila (STATUS=[get_property STATUS.CAPTURE_STATUS $ila])"
+    set depth ""
+    catch {{set depth [get_property CONTROL.DATA_DEPTH $ila]}}
+    puts "  HW_ILA: $ila (DEPTH=$depth)"
 }}
+
 
 close_hw_target $target
 disconnect_hw_server
