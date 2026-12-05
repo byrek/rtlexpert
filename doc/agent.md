@@ -24,6 +24,12 @@ The script can be  easily expanded to another models that the MCP tools might re
   * Flash Attention (`-fa on`) and `--jinja` tool-calling template enabled
 * **Offline Guard:** `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` enforce air-gapped local execution.
 
+#### LoRA Adapter
+The LoRA adaper I'm using improves the GLM 4.7 Flash coding capabilities with SystemVerilog. You can download it from:
+[https://huggingface.co/hardwarehax/glm47-flash-rtl-sft-dpo-lora](https://huggingface.co/hardwarehax/glm47-flash-rtl-sft-dpo-lora)
+
+It just removes some annoying model behavior that results in wasting tokens & time.
+
 #### Launch Command
 Start the `agent_goose` node in a dedicated terminal before launching Goose:
 
