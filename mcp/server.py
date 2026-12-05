@@ -38,6 +38,169 @@ mcp_app = MCPServer(
 )
 
 
+@mcp_app.tool(name="xilinx_synth_design")
+def xilinx_synth_design_tool(
+    top_module: str,
+    part: str,
+    work_dir: str = ".",
+    clock_port: str = "",
+    clock_period_ns: float = 10.0,
+    xdc_filename: str = "",
+) -> str:
+    """
+    Step 1 (Vivado `synth_design`): Synthesizes all non-testbench .v/.sv RTL files in `work_dir` into `build/post_synth.dcp`.
+    Never guess `top_module` or `part`—inspect the RTL/XDC files first (`xilinx_inspect_project`) or ask the user.
+
+    Args:
+        top_module: Exact name of the top-level RTL module to synthesize (required; verify via `xilinx_inspect_project`).
+        part: Exact target AMD/Xilinx FPGA/SoC part number including package and speed grade, e.g. "xc7z020clg484-1" (required; never guess—if unknown, ask the user).
+        work_dir: Relative path to the project directory (always pass "." for current directory).
+        clock_port: Optional top-level clock port name (e.g., "clk_50") for virtual `create_clock` if no XDC exists.
+        clock_period_ns: Virtual clock period in nanoseconds (default: 10.0 = 100 MHz).
+        xdc_filename: Relative `.xdc` constraints filename (e.g., "board.xdc"). Required if more than one `.xdc` file exists in `work_dir`.
+    """
+    try:
+        return xilinx_synth_design(
+            work_dir=work_dir,
+            top_module=top_module,
+            part=part,
+            clock_port=clock_port,
+            clock_period_ns=clock_period_ns,
+            xdc_filename=xdc_filename,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_synth_design`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_setup_debug")
+def xilinx_setup_debug_tool(
+    clk_net: str,
+    work_dir: str = ".",
+    debug_nets: str = "",
+    sample_depth: int = 1024,
+    input_pipe_stages: int = 1,
+    clk_freq_hz: int = 0,
+    user_scan_chain: int = 1,
+    dcp_filename: str = "build/post_synth.dcp",
+) -> str:
+    """
+    Step 2 (Vivado `create_debug_core` / `implement_debug_core`): Opens `build/post_synth.dcp`,
+    inserts an ILA debug core (`u_ila_0`), connects `u_ila_0/clk` and `dbg_hub/clk`, and saves `build/post_ila.dcp`.
+    Strict mode: fails immediately if `clk_net` or any net in `debug_nets` does not exist in `SYNTH_CLOCK_NETS` / `SYNTH_PROBEABLE_NETS`.
+
+    Args:
+        clk_net: Exact sampling clock net name from `SYNTH_CLOCK_NETS` returned by `xilinx_synth_design`, e.g. "clk_50_IBUF_BUFG" (required; never guess).
+        work_dir: Relative path to the project directory (always pass ".").
+        debug_nets: Comma-separated exact net names to probe from `SYNTH_PROBEABLE_NETS` (e.g., "tick_1hz, LED1, LED2, KEY1"). If empty, uses nets already marked `MARK_DEBUG` in RTL.
+        sample_depth: ILA capture buffer depth, power of 2 from 1024 to 131072 (default: 1024).
+        input_pipe_stages: Pipeline register stages on ILA probes for timing closure (default: 1).
+        clk_freq_hz: Optional explicit `dbg_hub` input clock frequency in Hz (e.g., 50000000). Leave 0 to let Vivado derive it automatically from XDC `create_clock`.
+        user_scan_chain: BSCAN user scan chain index 1..4 for `dbg_hub` (default: 1).
+        dcp_filename: Relative input synthesis checkpoint path (default: "build/post_synth.dcp").
+    """
+    try:
+        return xilinx_setup_debug(
+            work_dir=work_dir,
+            clk_net=clk_net,
+            debug_nets=debug_nets,
+            sample_depth=sample_depth,
+            input_pipe_stages=input_pipe_stages,
+            clk_freq_hz=clk_freq_hz,
+            user_scan_chain=user_scan_chain,
+            dcp_filename=dcp_filename,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_setup_debug`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_get_debug_cores")
+def xilinx_get_debug_cores_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+) -> str:
+    """
+    (Vivado `get_debug_cores` / `get_debug_ports`): Inspects a synthesized or routed `.dcp` checkpoint
+    to verify `dbg_hub` and `u_ila_*` instances, their connected clock nets, and `C_USER_SCAN_CHAIN`.
+
+    Args:
+        work_dir: Relative path to the project directory (always pass ".").
+        dcp_filename: Relative path to the `.dcp` checkpoint file to inspect (default: "build/post_route.dcp").
+    """
+    try:
+        return xilinx_get_debug_cores(work_dir=work_dir, dcp_filename=dcp_filename)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_get_debug_cores`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_implement_design")
+def xilinx_implement_design_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "",
+    xdc_filename: str = "",
+    allow_unconstrained_pins: bool = False,
+) -> str:
+    """
+    Step 3 (Vivado `opt_design` -> `place_design` -> `route_design`): Implements `build/post_ila.dcp`
+    (if present) or `build/post_synth.dcp` and saves `build/post_route.dcp`.
+
+    Args:
+        work_dir: Relative path to the project directory (always pass ".").
+        dcp_filename: Optional relative input checkpoint path (defaults to `build/post_ila.dcp` if present, else `build/post_synth.dcp`).
+        xdc_filename: Relative `.xdc` constraints filename (e.g., "board.xdc"). Required if more than one `.xdc` file exists in `work_dir`.
+        allow_unconstrained_pins: User-only override to downgrade `NSTD-1` / `UCIO-1` DRC checks to warnings (never set True unless explicitly instructed by the user).
+    """
+    try:
+        return xilinx_implement_design(
+            work_dir=work_dir,
+            dcp_filename=dcp_filename,
+            xdc_filename=xdc_filename,
+            allow_unconstrained_pins=allow_unconstrained_pins,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_implement_design`: {str(e)}"
+
+@mcp_app.tool(name="xilinx_write_bitstream")
+def xilinx_write_bitstream_tool(
+    bit_name: str,
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+    generate_bit: bool = True,
+    generate_bin: bool = True,
+    generate_ltx: bool = True,
+    export_xsa: bool = False,
+    allow_unconstrained_pins: bool = False,
+) -> str:
+    """
+    Step 4 (Vivado `write_bitstream` / `write_debug_probes` / `write_hw_platform`): Opens `build/post_route.dcp`
+    and generates `.bit`, `.bin`, `.ltx` (and optional `.xsa` for Zynq/MicroBlaze designs) in `build/`.
+    Aligned 1:1 with Vivado `write_bitstream <file>`: `bit_name` is required and never guessed.
+
+    Args:
+        bit_name: Base filename without extension for generated artifacts, matching `top_module` (e.g., "led_blinker_top") (required).
+        work_dir: Relative path to the project directory (always pass ".").
+        dcp_filename: Relative routed checkpoint path (default: "build/post_route.dcp").
+        generate_bit: Generate JTAG `.bit` bitstream (default: True).
+        generate_bin: Generate raw `.bin` bitstream via `-bin_file` (default: True).
+        generate_ltx: Generate `.ltx` debug probes file when debug cores exist (default: True).
+        export_xsa: Export fixed `.xsa` hardware platform archive (default: False; set True only for designs containing a Zynq PS7 or MicroBlaze processor).
+        allow_unconstrained_pins: User-only override to downgrade `NSTD-1` / `UCIO-1` DRC checks to warnings (never set True automatically).
+    """
+
+    try:
+        return xilinx_write_bitstream(
+            work_dir=work_dir,
+            bit_name=bit_name,
+            dcp_filename=dcp_filename,
+            generate_bit=generate_bit,
+            generate_bin=generate_bin,
+            generate_ltx=generate_ltx,
+            export_xsa=export_xsa,
+            allow_unconstrained_pins=allow_unconstrained_pins,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_write_bitstream`: {str(e)}"
+
+
 # =====================================================================
 # RTL SIMULATION & LINT LAYER (Vivado `launch_simulation` + Verilator)
 # =====================================================================
@@ -94,147 +257,7 @@ def xilinx_inspect_project_tool(work_dir: str = ".") -> str:
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_inspect_project`: {str(e)}"
 
-@mcp_app.tool(name="xilinx_synth_design")
-def xilinx_synth_design_tool(
-    top_module: str,
-    part: str,
-    work_dir: str = ".",
-    clock_port: str = "",
-    clock_period_ns: float = 10.0,
-    xdc_filename: str = "",
-) -> str:
-    """
-    Step 1 (Vivado `synth_design`): Synthesizes all non-testbench .v/.sv RTL files in `work_dir` into `build/post_synth.dcp`.
-    Persists virtual clock constraints in `build/virtual_clock.xdc` if `clock_port` is given and no XDC is provided.
 
-    Args:
-        top_module: Name of the top-level RTL module to synthesize (required).
-        part: Exact target Xilinx FPGA part number including package and speed grade, e.g. "xc7z020clg484-1" (required; never guess).
-        work_dir: Relative path to the project directory (always pass "." for current directory).
-        clock_port: Optional top-level clock port name (e.g., "clk") for virtual `create_clock`.
-        clock_period_ns: Virtual clock period in nanoseconds (default: 10.0 = 100 MHz).
-        xdc_filename: Optional relative XDC constraints filename (e.g., "board.xdc").
-    """
-    if not part or not part.strip():
-        return "STATUS: ERROR - `part` is required (e.g., 'xc7z020clg484-1'). Ask the user for the exact FPGA part and package."
-
-    try:
-        return xilinx_synth_design(
-            work_dir=work_dir,
-            top_module=top_module,
-            part=part.strip(),
-            clock_port=clock_port,
-            clock_period_ns=clock_period_ns,
-            xdc_filename=xdc_filename,
-        )
-    except Exception as e:
-        return f"STATUS: ERROR - Unexpected failure during `xilinx_synth_design`: {str(e)}"
-
-
-@mcp_app.tool(name="xilinx_setup_debug")
-def xilinx_setup_debug_tool(
-    work_dir: str = ".",
-    clk_net: str = "",
-    debug_nets: str = "",
-    sample_depth: int = 1024,
-    input_pipe_stages: int = 1,
-    dcp_filename: str = "build/post_synth.dcp",
-) -> str:
-    """
-    Step 2 (Vivado `create_debug_core` / `implement_debug_core`): Inserts an ILA core (`u_ila_0`) into `build/post_synth.dcp`,
-    connects `u_ila_0/clk` and `dbg_hub/clk`, and saves `build/post_ila.dcp`.
-    DO NOT edit .sv/.v files to add `mark_debug` attributes; pass signal names in `debug_nets`.
-
-    Args:
-        work_dir: Relative path to the project directory (always pass "." for current directory).
-        clk_net: Sampling clock net name (e.g., "clk_IBUF_BUFG" or "clk" - auto-resolved to global clock buffer).
-        debug_nets: Comma-separated signal/net names to probe (e.g., "count, enable, rst_n").
-        sample_depth: ILA capture buffer depth (power of 2: 1024, 2048, 4096, etc.; default: 1024).
-        input_pipe_stages: Pipeline register stages on ILA probes for timing closure (default: 1).
-        dcp_filename: Relative input checkpoint path (default: "build/post_synth.dcp").
-    """
-    try:
-        return xilinx_setup_debug(
-            work_dir=work_dir,
-            clk_net=clk_net,
-            debug_nets=debug_nets,
-            sample_depth=sample_depth,
-            input_pipe_stages=input_pipe_stages,
-            dcp_filename=dcp_filename,
-        )
-    except Exception as e:
-        return f"STATUS: ERROR - Unexpected failure during `xilinx_setup_debug`: {str(e)}"
-@mcp_app.tool(name="xilinx_implement_design")
-def xilinx_implement_design_tool(
-    work_dir: str = ".",
-    dcp_filename: str = "",
-    xdc_filename: str = "",
-    allow_unconstrained_pins: bool = False,
-) -> str:
-    """
-    Step 3 (Vivado `opt_design` -> `place_design` -> `route_design`): Runs physical implementation on
-    `build/post_ila.dcp` (if present) or `build/post_synth.dcp`, saving `build/post_route.dcp` and reporting
-    post-route timing closure (WNS/TNS) and utilization.
-    POLICY: Never set `allow_unconstrained_pins=True` unless the user explicitly instructs you to bypass DRC.
-    If DRC UCIO-1 or NSTD-1 fails, STOP and ask the user for the board `.xdc` file.
-
-    Args:
-        work_dir: Relative path to the project directory (always pass "." for current directory).
-        dcp_filename: Optional relative input checkpoint path. Defaults to `build/post_ila.dcp` if present, else `build/post_synth.dcp`.
-        xdc_filename: Optional relative XDC constraints filename (auto-loads `*.xdc` in `work_dir` if omitted).
-        allow_unconstrained_pins: User-only override to bypass NSTD-1 / UCIO-1 DRC checks (default: False; NEVER enable automatically).
-    """
-    try:
-        return xilinx_implement_design(
-            work_dir=work_dir,
-            dcp_filename=dcp_filename,
-            xdc_filename=xdc_filename,
-            allow_unconstrained_pins=allow_unconstrained_pins,
-        )
-    except Exception as e:
-        return f"STATUS: ERROR - Unexpected failure during `xilinx_implement_design`: {str(e)}"
-
-
-@mcp_app.tool(name="xilinx_write_bitstream")
-def xilinx_write_bitstream_tool(
-    work_dir: str = ".",
-    bit_name: str = "",
-    dcp_filename: str = "build/post_route.dcp",
-    generate_bit: bool = True,
-    generate_bin: bool = True,
-    generate_ltx: bool = True,
-    export_xsa: bool = False,
-    allow_unconstrained_pins: bool = False,
-) -> str:
-    """
-    Step 4 (Vivado `write_bitstream` / `write_debug_probes` / `write_hw_platform`): Generates `.bit`, `.bin`,
-    `.ltx` (ILA probes), and optional `.xsa` (PetaLinux/Vitis) from `build/post_route.dcp`.
-    POLICY: Never set `allow_unconstrained_pins=True` on your own. If DRC UCIO-1 or NSTD-1 occurs,
-    STOP immediately and ask the user for the board `.xdc` file or pin assignments.
-
-    Args:
-        work_dir: Relative path to the project directory (always pass "." for current directory).
-        bit_name: Base filename for output artifacts (defaults to "design_top").
-        dcp_filename: Relative input routed checkpoint path (default: "build/post_route.dcp").
-        generate_bit: Write standard JTAG `.bit` bitstream (default: True).
-        generate_bin: Write raw `.bin` bitstream via `-bin_file` for Linux FPGA Manager (default: True).
-        generate_ltx: Write `.ltx` debug probes file if ILA/VIO cores are present (default: True).
-        export_xsa: Export `.xsa` hardware platform archive (default: False; enable only for Zynq/MicroBlaze designs).
-        allow_unconstrained_pins: User-only override to bypass NSTD-1 / UCIO-1 DRC checks (default: False; NEVER enable automatically).
-    """
-    try:
-        return xilinx_write_bitstream(
-            work_dir=work_dir,
-            bit_name=bit_name,
-            dcp_filename=dcp_filename,
-            generate_bit=generate_bit,
-            generate_bin=generate_bin,
-            generate_ltx=generate_ltx,
-            export_xsa=export_xsa,
-            allow_unconstrained_pins=allow_unconstrained_pins,
-        )
-    except Exception as e:
-        return f"STATUS: ERROR - Unexpected failure during `xilinx_write_bitstream`: {str(e)}"
 
 
 @mcp_app.tool(name="xilinx_get_hw_targets")
@@ -250,7 +273,6 @@ def xilinx_get_hw_targets_tool(hw_server_url: str = "127.0.0.1:3121") -> str:
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_get_hw_targets`: {str(e)}"
 
-
 @mcp_app.tool(name="xilinx_get_hw_ilas")
 def xilinx_get_hw_ilas_tool(
     target_mask: str = "",
@@ -259,12 +281,14 @@ def xilinx_get_hw_ilas_tool(
     hw_server_url: str = "127.0.0.1:3121",
 ) -> str:
     """
-    (Vivado `get_hw_ilas`): Scans a selected Xilinx JTAG target/device for active ILA debug cores and probes.
+    (Vivado `get_hw_ilas`): Scans connected JTAG hardware for active ILA cores, buffer depths,
+    trigger capabilities (`TRIGGER_MODE`, `TRIGGER_CONDITION`, `CAPTURE_MODE`), and exact probe names/widths.
+    Call this before `xilinx_run_hw_ila` to discover exact `ila_name` and probe names.
 
     Args:
-        target_mask: Substring or ID of the JTAG target (e.g., "210357A7D00EA"). Leave empty for first target.
-        device_mask: Substring or name of the FPGA device (e.g., "xc7z020"). Leave empty to scan all FPGA devices.
-        ltx_path: Optional relative path to the Vivado debug probes file (e.g., "build/design_top.ltx").
+        target_mask: JTAG target substring/serial filter. Required if more than one JTAG programmer is connected (discover via `xilinx_get_hw_targets`).
+        device_mask: FPGA device substring filter (e.g., "xc7z020"). Required if more than one programmable FPGA is on the chain.
+        ltx_path: Relative path to the `.ltx` debug probes file (e.g., "build/led_blinker_top.ltx") to resolve signal names.
         hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
     """
     try:
@@ -287,14 +311,15 @@ def xilinx_program_hw_devices_tool(
     hw_server_url: str = "127.0.0.1:3121",
 ) -> str:
     """
-    Step 5 (Vivado `program_hw_devices`): Programs the connected AMD/Xilinx FPGA with a `.bit` bitstream
-    and attaches `.ltx` debug probes (auto-detected next to `.bit` if `ltx_path` is omitted).
+    Step 5 (Vivado `program_hw_devices`): Programs the target AMD/Xilinx FPGA over JTAG with `.bit`
+    and attaches `.ltx` debug probes if `ltx_path` is provided.
+    Strict mode: fails if `ltx_path` does not exist or if multiple JTAG targets/devices are present without explicit masks.
 
     Args:
-        bit_path: Relative path to the `.bit` bitstream file (e.g., "build/design_top.bit").
-        ltx_path: Optional relative path to the `.ltx` debug probes file (e.g., "build/design_top.ltx").
-        target_mask: Optional substring/serial of the JTAG target.
-        device_mask: Optional substring of the FPGA device (e.g., "xc7z020"). Skips `arm_dap` automatically.
+        bit_path: Relative path to the `.bit` bitstream file, e.g. "build/led_blinker_top.bit" (required).
+        ltx_path: Relative path to the `.ltx` debug probes file, e.g. "build/led_blinker_top.ltx" (pass whenever design contains ILA cores).
+        target_mask: JTAG target substring/serial filter. Required if > 1 JTAG target is connected (discover via `xilinx_get_hw_targets`).
+        device_mask: FPGA device substring filter (e.g., "xc7z020"). Required if > 1 FPGA is on the JTAG chain.
         hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
     """
     try:
@@ -308,42 +333,44 @@ def xilinx_program_hw_devices_tool(
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_program_hw_devices`: {str(e)}"
 
+
 @mcp_app.tool(name="xilinx_run_hw_ila")
 def xilinx_run_hw_ila_tool(
+    ila_name: str,
     ltx_path: str = "",
     trigger_conditions: str = "",
     trigger_immediate: bool = False,
     trigger_position: int = 16,
-    ila_name: str = "hw_ila_1",
     target_mask: str = "",
     device_mask: str = "",
     hw_server_url: str = "127.0.0.1:3121",
     wait_timeout_sec: int = 10,
 ) -> str:
     """
-    Step 6 (Vivado `run_hw_ila` / `upload_hw_ila_data`): Arms an ILA core on physical hardware,
-    waits for the trigger (or captures immediately if `trigger_immediate=True`), and returns an ASCII
-    waveform diagram and Markdown table of captured signal transitions.
-    Tip: Call `xilinx_get_hw_ilas` first if you do not know the exact probe names or supported trigger capabilities.
+    Step 6 (Vivado `run_hw_ila` / `wait_on_hw_ila` / `upload_hw_ila_data`): Arms an exact ILA core
+    on physical hardware, waits for explicit trigger conditions (or `-trigger_now` when `trigger_immediate=True`),
+    uploads the sample buffer, and renders an ASCII digital waveform diagram and Markdown table.
+    Strict mode: `ila_name` is required (discover via `xilinx_get_hw_ilas`); you must explicitly set either
+    `trigger_immediate=True` or non-empty `trigger_conditions` (never both, never neither).
 
     Args:
-        ltx_path: Relative path to the `.ltx` probes file (e.g., "build/design_top.ltx") to resolve signal names.
-        trigger_conditions: Comma-separated AND-combined hardware trigger expressions using exact probe names from `xilinx_get_hw_ilas` (e.g., "enable_IBUF == 1'b1, count_reg == 4'h5"). Supported operators: ==, !=, <, >, <=, >=. Supported value formats: Verilog literals (1'b1, 4'hA, 8'd10) or plain binary/hex/int. Leave empty when `trigger_immediate=True`.
+        ila_name: Exact ILA core name from `xilinx_get_hw_ilas` / `xilinx_program_hw_devices`, e.g. "hw_ila_1" (required; never guess).
+        ltx_path: Relative path to the `.ltx` debug probes file, e.g. "build/led_blinker_top.ltx" (required to resolve probe names).
+        trigger_conditions: Comma-separated AND-combined trigger expressions using exact probe names from `xilinx_get_hw_ilas` (e.g., "KEY1_IBUF == 1'b1, tick_1hz == 1'b1"). Supported operators: ==, !=, <, >, <=, >=. Leave empty when `trigger_immediate=True`.
         trigger_immediate: If True, triggers immediately (`run_hw_ila -trigger_now`) without waiting for conditions (default: False).
         trigger_position: Sample index of the trigger inside the capture window, 0 to DATA_DEPTH-1 (default: 16).
-        ila_name: Exact ILA core name (default: "hw_ila_1").
-        target_mask: Optional JTAG target substring.
-        device_mask: Optional FPGA device substring (e.g., "xc7z020").
+        target_mask: JTAG target substring/serial filter. Required if > 1 JTAG target is connected.
+        device_mask: FPGA device substring filter (e.g., "xc7z020"). Required if > 1 FPGA is on the JTAG chain.
         hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
         wait_timeout_sec: Max seconds to wait for hardware trigger event (default: 10).
     """
     try:
         return xilinx_run_hw_ila(
+            ila_name=ila_name,
             ltx_path=ltx_path,
             trigger_conditions=trigger_conditions,
             trigger_immediate=trigger_immediate,
             trigger_position=trigger_position,
-            ila_name=ila_name,
             target_mask=target_mask,
             device_mask=device_mask,
             hw_server_url=hw_server_url,
@@ -351,7 +378,6 @@ def xilinx_run_hw_ila_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_run_hw_ila`: {str(e)}"
-
 
 @mcp_app.tool(name="xilinx_reset_run")
 def xilinx_reset_run_tool(work_dir: str = ".") -> str:
@@ -368,24 +394,6 @@ def xilinx_reset_run_tool(work_dir: str = ".") -> str:
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_reset_run`: {str(e)}"
 
-@mcp_app.tool(name="xilinx_get_debug_cores")
-def xilinx_get_debug_cores_tool(
-    work_dir: str = ".",
-    dcp_filename: str = "build/post_route.dcp",
-) -> str:
-    """
-    (Vivado `get_debug_cores` / `get_debug_ports`): Inspects a synthesized or routed `.dcp` checkpoint
-    to verify `dbg_hub` and `u_ila_*` instances, their connected clock nets, and `C_USER_SCAN_CHAIN`.
-    Always pass relative paths (e.g., `work_dir="."`, `dcp_filename="build/post_route.dcp"`).
-
-    Args:
-        work_dir: Relative path to the project directory (default: ".").
-        dcp_filename: Relative path to the `.dcp` checkpoint file (default: "build/post_route.dcp").
-    """
-    try:
-        return xilinx_get_debug_cores(work_dir=work_dir, dcp_filename=dcp_filename)
-    except Exception as e:
-        return f"STATUS: ERROR - Unexpected failure during `xilinx_get_debug_cores`: {str(e)}"
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT

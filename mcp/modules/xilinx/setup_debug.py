@@ -18,14 +18,20 @@ def xilinx_setup_debug(
     debug_nets: str = "",
     sample_depth: int = 1024,
     input_pipe_stages: int = 1,
+    clk_freq_hz: int = 0,
+    user_scan_chain: int = 1,
     dcp_filename: str = "build/post_synth.dcp",
     timeout_seconds: int = 300,
 ) -> str:
     """
     Step 2 (Atomic - Vivado `create_debug_core` / `implement_debug_core`): Opens `post_synth.dcp`,
-    inserts an ILA debug core (`u_ila_0`), resolves top-level port names to internal fabric nets,
-    connects `u_ila_0/clk` and `dbg_hub/clk`, and saves `build/post_ila.dcp`.
+    inserts an ILA debug core (`u_ila_0`), resolves requested net names strictly without silent
+    clock fallbacks, connects `u_ila_0/clk` and `dbg_hub/clk`, runs `implement_debug_core`,
+    and saves `build/post_ila.dcp`.
     """
+    if not clk_net or not clk_net.strip():
+        return "STATUS: ERROR - `clk_net` is required (e.g., 'clk_IBUF_BUFG')."
+
     vivado_bin = shutil.which("vivado")
     if not vivado_bin:
         return "STATUS: ERROR - 'vivado' was not found in PATH."
@@ -46,6 +52,9 @@ def xilinx_setup_debug(
     if sample_depth not in valid_depths:
         return f"STATUS: ERROR - Invalid sample_depth={sample_depth}. Allowed values: {valid_depths}"
 
+    if user_scan_chain not in (1, 2, 3, 4):
+        return f"STATUS: ERROR - Invalid user_scan_chain={user_scan_chain}. Allowed values: 1, 2, 3, 4."
+
     build_dir = project_dir / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     out_dcp = build_dir / "post_ila.dcp"
@@ -53,6 +62,13 @@ def xilinx_setup_debug(
 
     net_list = [n.strip() for n in debug_nets.split(",") if n and n.strip()]
     resolve_nets_tcl = "\n".join(f'resolve_and_mark_net "{n}"' for n in net_list)
+
+    freq_override_tcl = (
+        f"    set_property C_CLK_INPUT_FREQ_HZ {int(clk_freq_hz)} [get_debug_cores dbg_hub]\n"
+        f"    set_property C_ENABLE_CLK_DIVIDER false [get_debug_cores dbg_hub]"
+        if clk_freq_hz and int(clk_freq_hz) > 0
+        else ""
+    )
 
     tcl_script = f"""
 open_checkpoint "{in_dcp}"
@@ -68,16 +84,11 @@ foreach c $clk_candidates {{
     }}
 }}
 if {{$clk_driver eq ""}} {{
-    set gclks [get_nets -hierarchical -filter {{TYPE == GLOBAL_CLOCK}}]
-    if {{[llength $gclks] > 0}} {{
-        set clk_driver [lindex $gclks 0]
-    }} else {{
-        puts "ERROR: Sampling clock net '$req_clk' not found in fabric."
-        exit 1
-    }}
+    set avail_gclks [get_nets -hierarchical -quiet -filter {{TYPE == GLOBAL_CLOCK}}]
+    puts "ERROR: Sampling clock net '$req_clk' not found in fabric. Available global clocks: [join $avail_gclks {{, }}]"
+    exit 1
 }}
 puts "ILA_RESOLVED_CLK: $clk_driver"
-
 proc resolve_and_mark_net {{pattern}} {{
     set candidates [list "${{pattern}}_IBUF" "${{pattern}}_OBUF" "${{pattern}}_IBUF[*]" "${{pattern}}_OBUF[*]" $pattern "${{pattern}}[*]"]
     set marked_any 0
@@ -94,7 +105,8 @@ proc resolve_and_mark_net {{pattern}} {{
         }}
     }}
     if {{!$marked_any}} {{
-        puts "ILA_WARN_UNMATCHED: $pattern"
+        puts "ERROR: Requested debug net '$pattern' not found or not probeable in synthesized netlist."
+        exit 1
     }}
 }}
 
@@ -102,7 +114,7 @@ proc resolve_and_mark_net {{pattern}} {{
 
 set dbg_nets [lsort -unique [get_nets -hierarchical -filter {{MARK_DEBUG == 1}}]]
 if {{[llength $dbg_nets] == 0}} {{
-    puts "ERROR: No probeable fabric nets matched. Pass `debug_nets` as comma-separated net names."
+    puts "ERROR: No MARK_DEBUG nets found in design. Pass explicit comma-separated net names in `debug_nets`."
     exit 1
 }}
 
@@ -151,22 +163,19 @@ foreach bname $bus_names {{
     puts "  ILA_CONNECTED: $port_name <- $bname (width=$width)"
     incr probe_idx
 }}
-implement_debug_core
 
-implement_debug_core
-
-if {{[llength [get_debug_cores -quiet dbg_hub]] > 0}} {{
-    set_property C_CLK_INPUT_FREQ_HZ 50000000 [get_debug_cores dbg_hub]
-    set_property C_ENABLE_CLK_DIVIDER false [get_debug_cores dbg_hub]
-    set_property C_USER_SCAN_CHAIN 1 [get_debug_cores dbg_hub]
-    connect_debug_port dbg_hub/clk $clk_driver
-    implement_debug_core
+if {{[llength [get_debug_cores -quiet dbg_hub]] == 0}} {{
+    create_debug_core dbg_hub debug_hub
 }}
+set_property C_USER_SCAN_CHAIN {user_scan_chain} [get_debug_cores dbg_hub]
+{freq_override_tcl}
+connect_debug_port dbg_hub/clk $clk_driver
+
+implement_debug_core
 
 write_checkpoint -force "{out_dcp}"
 exit 0
 """
-
 
     vivado_env = get_vivado_env()
     tcl_path = build_dir / "run_setup_debug.tcl"
@@ -181,7 +190,7 @@ exit 0
         connected_lines = [
             line.strip()
             for line in raw_out.splitlines()
-            if line.strip().startswith(("ILA_RESOLVED_CLK:", "ILA_TOTAL_PROBES:", "ILA_CONNECTED:", "ILA_WARN_UNMATCHED:"))
+            if line.strip().startswith(("ILA_RESOLVED_CLK:", "ILA_TOTAL_PROBES:", "ILA_CONNECTED:"))
         ]
         _, crit_warnings = _extract_vivado_diagnostics(raw_out, project_dir=project_dir)
 

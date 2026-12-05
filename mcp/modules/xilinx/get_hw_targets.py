@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .common import _run_cmd_pgid, get_vivado_env
+from .common import _run_cmd_pgid, get_vivado_env, kill_hung_hw_daemons
 
 
 def xilinx_get_hw_targets(hw_server_url: str = "127.0.0.1:3121", timeout_seconds: int = 30) -> str:
@@ -14,6 +14,8 @@ def xilinx_get_hw_targets(hw_server_url: str = "127.0.0.1:3121", timeout_seconds
     vivado_bin = shutil.which("vivado_lab") or shutil.which("vivado")
     if not vivado_bin:
         return "STATUS: ERROR - Neither 'vivado' nor 'vivado_lab' was found in PATH."
+
+    kill_hung_hw_daemons()
 
     tcl_script = f"""
 open_hw_manager

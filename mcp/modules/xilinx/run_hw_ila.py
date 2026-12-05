@@ -16,7 +16,7 @@ from .common import (
 
 def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], max_samples: int = 32) -> str:
     """
-    Renders captured ILA CSV samples as a compact Unicode digital timing diagram
+    Renders captured ILA CSV samples as a clean monospace ASCII digital timing diagram
     (1-bit signals with rising/falling edges, multi-bit buses with value transitions).
     """
     if not header_cols or not rows:
@@ -77,11 +77,11 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
 
 
 def xilinx_run_hw_ila(
+    ila_name: str,
     ltx_path: str = "",
     trigger_conditions: str = "",
     trigger_immediate: bool = False,
     trigger_position: int = 16,
-    ila_name: str = "hw_ila_1",
     target_mask: str = "",
     device_mask: str = "",
     hw_server_url: str = "127.0.0.1:3121",
@@ -89,9 +89,15 @@ def xilinx_run_hw_ila(
     max_rows: int = 40,
 ) -> str:
     """
-    (Vivado `run_hw_ila` / `wait_on_hw_ila` / `upload_hw_ila_data`): Arms an ILA core on hardware,
-    waits for trigger (or captures immediately), uploads the sample buffer, and formats an ASCII waveform table.
+    (Vivado `run_hw_ila` / `wait_on_hw_ila` / `upload_hw_ila_data`): Arms an exact ILA core
+    on hardware without silent fallbacks, waits for explicit trigger conditions (or `-trigger_now`),
+    uploads the sample buffer, and formats an ASCII waveform table.
     """
+    if not ila_name or not ila_name.strip():
+        return "STATUS: ERROR - `ila_name` is required (e.g., 'hw_ila_1'). Call `xilinx_get_hw_ilas` first."
+
+    clean_ila_name = ila_name.strip()
+
     vivado_bin = shutil.which("vivado_lab") or shutil.which("vivado")
     if not vivado_bin:
         return "STATUS: ERROR - Neither 'vivado' nor 'vivado_lab' was found in PATH."
@@ -113,30 +119,45 @@ def xilinx_run_hw_ila(
     ]
 
     if trigger_immediate:
+        if trigger_conditions and trigger_conditions.strip():
+            return "STATUS: ERROR - Ambiguous trigger configuration: do not pass `trigger_conditions` when `trigger_immediate=True`."
         trig_tcl_lines.append("set run_flags {-trigger_now}")
     else:
+        if not trigger_conditions or not trigger_conditions.strip():
+            return (
+                "STATUS: ERROR - Missing trigger specification: provide explicit `trigger_conditions` "
+                "(e.g., \"enable_IBUF == 1'b1\") or set `trigger_immediate=True`. "
+                "Call `xilinx_get_hw_ilas` first to inspect available trigger probes."
+            )
         trig_tcl_lines.append(f"set_property CONTROL.TRIGGER_POSITION {trigger_position} $ila")
         trig_tcl_lines.append('set run_flags ""')
-        if trigger_conditions and trigger_conditions.strip():
-            for cond in trigger_conditions.split(","):
-                cond = cond.strip()
-                if not cond:
-                    continue
-                m = re.match(r"^([a-zA-Z0-9_./\[\]*]+)\s*(==|!=|<|>|<=|>=)\s*(.+)$", cond)
-                if not m:
-                    return f"STATUS: ERROR - Invalid trigger condition syntax: '{cond}'. Expected format: 'probe_name == value'."
-                p_pat, op, val = m.group(1), m.group(2), m.group(3).strip()
-                trig_tcl_lines.append(
-                    f'set matched_p [get_hw_probes -of_objects $ila "*{p_pat}*"]\n'
-                    f'if {{[llength $matched_p] == 0}} {{ puts "ERROR: Trigger probe \'*{p_pat}*\' not found in ILA."; exit 1 }}\n'
-                    f'set_property TRIGGER_COMPARE_VALUE "{op}{val}" [lindex $matched_p 0]'
+        for cond in trigger_conditions.split(","):
+            cond = cond.strip()
+            if not cond:
+                continue
+            m = re.match(r"^([a-zA-Z0-9_./\[\]]+)\s*(==|!=|<|>|<=|>=)\s*(.+)$", cond)
+            if not m:
+                return (
+                    f"STATUS: ERROR - Invalid trigger condition syntax: '{cond}'. "
+                    "Use exact probe name and Verilog literal, e.g., \"count_reg[3:0] == 4'h5\"."
                 )
+            p_name, op, val = m.group(1), m.group(2), m.group(3).strip()
+            trig_tcl_lines.append(
+                f'set matched_p [get_hw_probes -quiet -of_objects $ila "{p_name}"]\n'
+                f'if {{[llength $matched_p] != 1}} {{\n'
+                f'    puts "ERROR: Exact trigger probe \'{p_name}\' not found in $ila (matched [llength $matched_p]). Call `xilinx_get_hw_ilas` to list exact probe names."\n'
+                f'    exit 1\n'
+                f'}}\n'
+                f'if {{[catch {{set_property TRIGGER_COMPARE_VALUE "{op}{val}" $matched_p}} trig_err]}} {{\n'
+                f'    puts "ERROR: Invalid trigger value \'{op}{val}\' for probe \'{p_name}\': $trig_err"\n'
+                f'    exit 1\n'
+                f'}}'
+            )
 
     trig_block = "\n".join(trig_tcl_lines)
     target_filter = f"*{target_mask.strip()}*" if target_mask.strip() else "*"
     device_filter = f"*{device_mask.strip()}*" if device_mask.strip() else "*"
     kill_hung_hw_daemons()
-
     with tempfile.TemporaryDirectory(prefix="rtl_ila_cap_") as tmp_dir:
         work_dir = Path(tmp_dir)
         csv_path = work_dir / "ila_capture.csv"
@@ -156,39 +177,50 @@ if {{[llength $targets] == 0}} {{
     close_hw_manager
     exit 1
 }}
+if {{[llength $targets] > 1}} {{
+    puts "ERROR: More than 1 JTAG target matched '{target_filter}': [join $targets {{, }}]. Pass explicit `target_mask`."
+    disconnect_hw_server
+    close_hw_manager
+    exit 1
+}}
 
 set target [lindex $targets 0]
 open_hw_target $target
 
-set target_dev ""
+set fpga_devs [list]
 foreach d [get_hw_devices {device_filter}] {{
     if {{[get_property PART $d] ne "arm_dap"}} {{
-        set target_dev $d
-        break
+        lappend fpga_devs $d
     }}
 }}
-if {{$target_dev eq ""}} {{
-    puts "ERROR: No FPGA device matched '{device_filter}'."
+if {{[llength $fpga_devs] == 0}} {{
+    puts "ERROR: No programmable FPGA device matched '{device_filter}'."
+    close_hw_target $target
+    disconnect_hw_server
+    close_hw_manager
+    exit 1
+}}
+if {{[llength $fpga_devs] > 1}} {{
+    puts "ERROR: More than 1 programmable FPGA device matched '{device_filter}': [join $fpga_devs {{, }}]. Pass explicit `device_mask`."
     close_hw_target $target
     disconnect_hw_server
     close_hw_manager
     exit 1
 }}
 
+set target_dev [lindex $fpga_devs 0]
 current_hw_device $target_dev
 {ltx_cmd}
 refresh_hw_device $target_dev
 
-set ilas [get_hw_ilas -quiet -of_objects $target_dev "{ila_name}"]
-
+set ilas [get_hw_ilas -quiet -of_objects $target_dev "{clean_ila_name}"]
 if {{[llength $ilas] != 1}} {{
-    puts "ERROR: Exact ILA core '$ila_name' not found on $target_dev (found: [get_hw_ilas -quiet -of_objects $target_dev])."
+    puts "ERROR: Exact ILA core '{clean_ila_name}' not found on $target_dev (found: [get_hw_ilas -quiet -of_objects $target_dev])."
     close_hw_target $target
     disconnect_hw_server
     close_hw_manager
     exit 1
 }}
-
 
 set ila [lindex $ilas 0]
 puts "CAP_ILA: $ila (DEPTH=[get_property CONTROL.DATA_DEPTH $ila])"

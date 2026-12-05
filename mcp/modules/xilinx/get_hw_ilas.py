@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .common import _detect_hw_clock_or_hub_issue, _run_cmd_pgid, get_vivado_env, resolve_llm_path
+from .common import _detect_hw_clock_or_hub_issue, _run_cmd_pgid, get_vivado_env, kill_hung_hw_daemons, resolve_llm_path
 
 
 def xilinx_get_hw_ilas(
@@ -15,7 +15,7 @@ def xilinx_get_hw_ilas(
 ) -> str:
     """
     (Vivado `get_hw_ilas`): Scans a selected Xilinx JTAG target/device for Integrated Logic Analyzer (ILA) cores
-    and lists their status and probes.
+    and lists their status, trigger configuration, and probes without silent multi-target guessing.
     """
     vivado_bin = shutil.which("vivado_lab") or shutil.which("vivado")
     if not vivado_bin:
@@ -26,10 +26,14 @@ def xilinx_get_hw_ilas(
         resolved_ltx = resolve_llm_path(ltx_path)
         if not resolved_ltx.is_file():
             return f"STATUS: ERROR - Provided .ltx probes file does not exist: {ltx_path}"
-        ltx_setup = f'set_property PROBES.FILE "{resolved_ltx}" $dev'
+        ltx_setup = (
+            f'set_property PROBES.FILE "{resolved_ltx}" $dev\n'
+            f'set_property FULL_PROBES.FILE "{resolved_ltx}" $dev'
+        )
 
     target_filter = f"*{target_mask.strip()}*" if target_mask.strip() else "*"
     device_filter = f"*{device_mask.strip()}*" if device_mask.strip() else "*"
+    kill_hung_hw_daemons()
 
     tcl_script = f"""
 open_hw_manager
@@ -45,6 +49,12 @@ if {{[llength $targets] == 0}} {{
     close_hw_manager
     exit 0
 }}
+if {{[llength $targets] > 1}} {{
+    puts "ILA_SCAN_ERROR: More than 1 JTAG target matched '{target_filter}': [join $targets {{, }}]. Pass explicit `target_mask`."
+    disconnect_hw_server
+    close_hw_manager
+    exit 1
+}}
 
 set target [lindex $targets 0]
 puts "HW_TARGET: $target"
@@ -55,48 +65,56 @@ if {{[catch {{open_hw_target $target}} open_err]}} {{
     exit 1
 }}
 
-set devices [get_hw_devices {device_filter}]
-if {{[llength $devices] == 0}} {{
-    puts "ILA_SCAN_EMPTY: No device matched '{device_filter}' on target."
+set fpga_devs [list]
+foreach d [get_hw_devices {device_filter}] {{
+    if {{[get_property PART $d] ne "arm_dap"}} {{
+        lappend fpga_devs $d
+    }}
+}}
+if {{[llength $fpga_devs] == 0}} {{
+    puts "ILA_SCAN_EMPTY: No programmable FPGA device matched '{device_filter}' on target."
     close_hw_target $target
     disconnect_hw_server
     close_hw_manager
     exit 0
 }}
+if {{[llength $fpga_devs] > 1}} {{
+    puts "ILA_SCAN_ERROR: More than 1 programmable FPGA device matched '{device_filter}': [join $fpga_devs {{, }}]. Pass explicit `device_mask`."
+    close_hw_target $target
+    disconnect_hw_server
+    close_hw_manager
+    exit 1
+}}
 
-foreach dev $devices {{
-    set part [get_property PART $dev]
-    if {{$part eq "arm_dap"}} {{
-        continue
-    }}
-    current_hw_device $dev
-    {ltx_setup}
-    refresh_hw_device $dev
-    puts "HW_DEVICE: $dev (PART=$part)"
+set dev [lindex $fpga_devs 0]
+set part [get_property PART $dev]
+current_hw_device $dev
+{ltx_setup}
+refresh_hw_device $dev
+puts "HW_DEVICE: $dev (PART=$part)"
 
-    set ilas [get_hw_ilas -of_objects $dev]
-    if {{[llength $ilas] == 0}} {{
-        puts "  ILA_NONE: No active ILA cores detected on $dev."
-    }} else {{
-                foreach ila $ilas {{
-            set depth ""
-            set max_depth ""
-            set trig_mode ""
-            set trig_cond ""
-            set cap_mode ""
-            catch {{set depth [get_property CONTROL.DATA_DEPTH $ila]}}
-            catch {{set max_depth [get_property STATIC.MAX_DATA_DEPTH $ila]}}
-            catch {{set trig_mode [get_property CONTROL.TRIGGER_MODE $ila]}}
-            catch {{set trig_cond [get_property CONTROL.TRIGGER_CONDITION $ila]}}
-            catch {{set cap_mode [get_property CONTROL.CAPTURE_MODE $ila]}}
-            set probes [get_hw_probes -of_objects $ila]
-            puts "  HW_ILA: $ila (DEPTH=$depth/$max_depth, TRIGGER_MODE=$trig_mode, TRIGGER_CONDITION=$trig_cond, CAPTURE_MODE=$cap_mode, PROBES=[llength $probes])"
-            foreach p $probes {{
-                set width [get_property WIDTH $p]
-                set is_trig ""
-                catch {{set is_trig [get_property IS_TRIGGER $p]}}
-                puts "    ILA_PROBE: $p (WIDTH=$width, CAN_TRIGGER=$is_trig)"
-            }}
+set ilas [get_hw_ilas -of_objects $dev]
+if {{[llength $ilas] == 0}} {{
+    puts "  ILA_NONE: No active ILA cores detected on $dev."
+}} else {{
+    foreach ila $ilas {{
+        set depth ""
+        set max_depth ""
+        set trig_mode ""
+        set trig_cond ""
+        set cap_mode ""
+        catch {{set depth [get_property CONTROL.DATA_DEPTH $ila]}}
+        catch {{set max_depth [get_property STATIC.MAX_DATA_DEPTH $ila]}}
+        catch {{set trig_mode [get_property CONTROL.TRIGGER_MODE $ila]}}
+        catch {{set trig_cond [get_property CONTROL.TRIGGER_CONDITION $ila]}}
+        catch {{set cap_mode [get_property CONTROL.CAPTURE_MODE $ila]}}
+        set probes [get_hw_probes -of_objects $ila]
+        puts "  HW_ILA: $ila (DEPTH=$depth/$max_depth, TRIGGER_MODE=$trig_mode, TRIGGER_CONDITION=$trig_cond, CAPTURE_MODE=$cap_mode, PROBES=[llength $probes])"
+        foreach p $probes {{
+            set width [get_property WIDTH $p]
+            set is_trig ""
+            catch {{set is_trig [get_property IS_TRIGGER $p]}}
+            puts "    ILA_PROBE: $p (WIDTH=$width, CAN_TRIGGER=$is_trig)"
         }}
     }}
 }}

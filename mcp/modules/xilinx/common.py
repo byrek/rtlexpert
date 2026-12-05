@@ -11,7 +11,6 @@ for p in (str(PROJECT_ROOT), str(MODULES_DIR)):
 from path_utils import rel_path, resolve_llm_path, sanitize_project_prefix
 from process_utils import kill_hung_hw_daemons
 from rtl_tools import _run_cmd_pgid, get_vivado_env
-from process_utils import kill_hung_hw_daemons
 
 
 def _extract_vivado_diagnostics(
@@ -80,9 +79,9 @@ def _resolve_xdc_tcl(
     create_virtual_if_missing: bool = False,
 ) -> tuple[bool, str]:
     """
-    Resolves XDC constraints into TCL `read_xdc` commands (single source of truth for synth & implement):
+    Resolves XDC constraints into TCL `read_xdc` commands (aligned 1:1 with Vivado `read_xdc <file>`):
     1. Explicit `xdc_filename` if provided.
-    2. All `*.xdc` files found in `project_dir`.
+    2. Single `*.xdc` file in `project_dir` (errors out if > 1 `.xdc` exists to prevent silent conflicts).
     3. Virtual clock `build/virtual_clock.xdc` (created if `create_virtual_if_missing=True` and `clock_port` given).
     Returns (success, tcl_commands_or_error_msg).
     """
@@ -100,9 +99,16 @@ def _resolve_xdc_tcl(
         return True, f'read_xdc "{xdc_path}"'
 
     project_xdcs = sorted(project_dir.glob("*.xdc"))
-    if project_xdcs:
+    if len(project_xdcs) > 1:
+        names = ", ".join(f.name for f in project_xdcs)
+        return (
+            False,
+            f"STATUS: ERROR - Multiple XDC files found in project ({names}). "
+            "Pass explicit `xdc_filename` to avoid silent constraint conflicts.",
+        )
+    if len(project_xdcs) == 1:
         virt_xdc_path.unlink(missing_ok=True)
-        return True, "\n".join(f'read_xdc "{xdc_f.resolve()}"' for xdc_f in project_xdcs)
+        return True, f'read_xdc "{project_xdcs[0].resolve()}"'
 
     if create_virtual_if_missing and clock_port and clock_port.strip():
         virt_xdc_path.write_text(

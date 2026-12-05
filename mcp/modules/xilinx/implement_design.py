@@ -37,19 +37,21 @@ def xilinx_implement_design(
     build_dir = project_dir / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
 
+    synth_dcp = build_dir / "post_synth.dcp"
+    ila_dcp = build_dir / "post_ila.dcp"
+
     if dcp_filename and dcp_filename.strip():
         in_dcp = (
             resolve_llm_path(str(project_dir / dcp_filename))
             if not Path(dcp_filename).is_absolute()
             else resolve_llm_path(dcp_filename)
         )
-    elif (build_dir / "post_ila.dcp").is_file():
-        in_dcp = build_dir / "post_ila.dcp"
+    elif ila_dcp.is_file():
+        in_dcp = ila_dcp
+    elif synth_dcp.is_file():
+        in_dcp = synth_dcp
     else:
-        in_dcp = build_dir / "post_synth.dcp"
-
-    if not in_dcp.is_file():
-        return f"STATUS: ERROR - Input checkpoint not found: {rel_path(in_dcp, project_dir)}. Run `xilinx_synth_design` first."
+        return "STATUS: ERROR - Neither `build/post_ila.dcp` nor `build/post_synth.dcp` found. Run `xilinx_synth_design` first."
 
     out_dcp = build_dir / "post_route.dcp"
     util_rpt = build_dir / "route_util.rpt"

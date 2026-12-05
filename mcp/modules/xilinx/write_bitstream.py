@@ -15,19 +15,28 @@ from .common import (
 
 def xilinx_write_bitstream(
     work_dir: str,
-    bit_name: str = "",
+    bit_name: str,
     dcp_filename: str = "build/post_route.dcp",
     generate_bit: bool = True,
     generate_bin: bool = True,
     generate_ltx: bool = True,
-    export_xsa: bool = True,
+    export_xsa: bool = False,
     allow_unconstrained_pins: bool = False,
     timeout_seconds: int = 300,
 ) -> str:
+
     """
     Step 4 (Atomic - Vivado `write_bitstream` / `write_debug_probes` / `write_hw_platform`):
-    Opens `build/post_route.dcp` and generates `.bit`, `.bin`, `.ltx`, and `.xsa` artifacts.
+    Opens `build/post_route.dcp` and generates `.bit`, `.bin`, `.ltx`, and `.xsa` artifacts
+    using the explicitly provided `bit_name` (aligned 1:1 with Vivado `write_bitstream <file>`).
     """
+    if not bit_name or not bit_name.strip():
+        return "STATUS: ERROR - `bit_name` is required (e.g., 'led_blinker_top'). Never guess output artifact names."
+
+    stem = Path(bit_name.strip()).stem
+    if not stem:
+        return f"STATUS: ERROR - Invalid `bit_name`: '{bit_name}'."
+
     vivado_bin = shutil.which("vivado")
     if not vivado_bin:
         return "STATUS: ERROR - 'vivado' was not found in PATH."
@@ -48,7 +57,6 @@ def xilinx_write_bitstream(
     build_dir.mkdir(parents=True, exist_ok=True)
     log_path = build_dir / "bitstream.log"
 
-    stem = bit_name.strip().removesuffix(".bit").removesuffix(".xsa") if bit_name and bit_name.strip() else "design_top"
     bit_path = build_dir / f"{stem}.bit"
     bin_path = build_dir / f"{stem}.bin"
     ltx_path = build_dir / f"{stem}.ltx"

@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import process_utils
+from path_utils import resolve_llm_path
 from config import (
     DEFAULT_INC_PATH,
     DEFAULT_LIB_PATH,
@@ -258,22 +259,23 @@ def run_vivado_simulation(
     """
     selected_toolkit = str(toolkit or "both").strip().lower()
     if selected_toolkit not in ("vivado", "verilator", "both"):
-        selected_toolkit = "both"
+        return f"STATUS: ERROR - Invalid toolkit '{toolkit}'. Allowed values: 'both', 'verilator', 'vivado'."
 
-    rtl_file = Path(rtl_filename).resolve() if rtl_filename else Path("")
+    rtl_file = resolve_llm_path(rtl_filename) if rtl_filename and str(rtl_filename).strip() else Path("")
     if not rtl_filename or not rtl_file.is_file():
         return f"STATUS: ERROR - Provided RTL file does not exist: {rtl_filename}"
 
     work_dir = rtl_file.parent.resolve()
     has_tb = bool(tb_filename and str(tb_filename).strip())
     tb_file = (
-        (work_dir / tb_filename).resolve()
+        resolve_llm_path(str(work_dir / tb_filename))
         if has_tb and not Path(tb_filename).is_absolute()
-        else (Path(tb_filename).resolve() if has_tb else Path(""))
+        else (resolve_llm_path(tb_filename) if has_tb else Path(""))
     )
 
     if has_tb and not tb_file.is_file():
         return f"STATUS: ERROR - Provided testbench file does not exist: {tb_filename}"
+
 
     if has_tb and tb_file.suffix == ".py":
         all_hdl = [
@@ -374,7 +376,8 @@ def run_vivado_simulation(
             vcd_trace = _extract_vcd_waveform_summary(work_dir, max_cycles=35)
             return (
                 f"TESTBENCH_STATUS: FAIL - Simulation reached {MAX_SIM_RUN_TIME} limit without printing PASS or calling $finish. "
-                f"Your RTL likely stalled on a handshake or completion flag.\n"
+                f"Note: XSIM runs for a fixed {MAX_SIM_RUN_TIME} window—if simulating a slow clock divider, override its parameter "
+                f"(e.g., `#(.DIV_MAX(10))`) on the DUT instance in the testbench instead of increasing `#delay`.\n"
                 f"Simulation Log:\n{sim_res.stdout.strip()}{vcd_trace}"
             )
 
