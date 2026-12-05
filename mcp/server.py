@@ -17,19 +17,33 @@ import config
 sys.path.insert(0, str(CURRENT_DIR / "modules"))
 from rtl_tools import run_vivado_simulation
 from xilinx import (
+    xilinx_bd_add_ip,
+    xilinx_bd_connect,
+    xilinx_bd_delete,
+    xilinx_bd_set_property,
+    xilinx_create_bd,
+    xilinx_find_libraries,
+    xilinx_generate_bd_wrapper,
+    xilinx_get_debug_cores,
     xilinx_get_hw_ilas,
     xilinx_get_hw_targets,
+    xilinx_get_hw_vios,
     xilinx_implement_design,
+    xilinx_inspect_bd,
     xilinx_inspect_project,
     xilinx_program_hw_devices,
+    xilinx_report_ip_status,
+    xilinx_report_timing_summary,
     xilinx_reset_run,
     xilinx_run_hw_ila,
+    xilinx_set_hw_vio,
     xilinx_setup_debug,
     xilinx_synth_design,
+    xilinx_upgrade_ip,
     xilinx_write_bitstream,
-    xilinx_get_debug_cores,
-
 )
+
+
 
 mcp_app = MCPServer(
     "rtl-expert-verification-server",
@@ -333,7 +347,6 @@ def xilinx_program_hw_devices_tool(
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_program_hw_devices`: {str(e)}"
 
-
 @mcp_app.tool(name="xilinx_run_hw_ila")
 def xilinx_run_hw_ila_tool(
     ila_name: str,
@@ -341,6 +354,7 @@ def xilinx_run_hw_ila_tool(
     trigger_conditions: str = "",
     trigger_immediate: bool = False,
     trigger_position: int = 16,
+    data_depth: int = 0,
     target_mask: str = "",
     device_mask: str = "",
     hw_server_url: str = "127.0.0.1:3121",
@@ -348,17 +362,19 @@ def xilinx_run_hw_ila_tool(
 ) -> str:
     """
     Step 6 (Vivado `run_hw_ila` / `wait_on_hw_ila` / `upload_hw_ila_data`): Arms an exact ILA core
-    on physical hardware, waits for explicit trigger conditions (or `-trigger_now` when `trigger_immediate=True`),
-    uploads the sample buffer, and renders an ASCII digital waveform diagram and Markdown table.
+    on physical hardware, optionally sets capture window depth (`CONTROL.DATA_DEPTH`), waits for
+    explicit trigger conditions (or `-trigger_now` when `trigger_immediate=True`), uploads the
+    sample buffer, and renders an ASCII digital waveform diagram and Markdown table.
     Strict mode: `ila_name` is required (discover via `xilinx_get_hw_ilas`); you must explicitly set either
     `trigger_immediate=True` or non-empty `trigger_conditions` (never both, never neither).
 
     Args:
         ila_name: Exact ILA core name from `xilinx_get_hw_ilas` / `xilinx_program_hw_devices`, e.g. "hw_ila_1" (required; never guess).
         ltx_path: Relative path to the `.ltx` debug probes file, e.g. "build/led_blinker_top.ltx" (required to resolve probe names).
-        trigger_conditions: Comma-separated AND-combined trigger expressions using exact probe names from `xilinx_get_hw_ilas` (e.g., "KEY1_IBUF == 1'b1, tick_1hz == 1'b1"). Supported operators: ==, !=, <, >, <=, >=. Leave empty when `trigger_immediate=True`.
+        trigger_conditions: Comma-separated AND-combined trigger expressions using exact probe names from `xilinx_get_hw_ilas`. Supports levels (`tick_1hz == 1'b1`, `count_reg[3:0] == 4'h5`), edges (`tick_1hz == 1'bR` rising, `1'bF` falling, `1'bB` both), and don't-cares (`4'b1XX0`). Operators: ==, !=, <, >, <=, >=. Leave empty when `trigger_immediate=True`.
         trigger_immediate: If True, triggers immediately (`run_hw_ila -trigger_now`) without waiting for conditions (default: False).
-        trigger_position: Sample index of the trigger inside the capture window, 0 to DATA_DEPTH-1 (default: 16).
+        trigger_position: Sample index of the trigger inside the capture window, 0 to data_depth-1 (default: 16).
+        data_depth: Capture window sample count (`CONTROL.DATA_DEPTH`), power of 2 <= MAX_DATA_DEPTH (e.g., 64, 128, 256, 512, 1024). Use 0 for full synthesized core depth (default: 0).
         target_mask: JTAG target substring/serial filter. Required if > 1 JTAG target is connected.
         device_mask: FPGA device substring filter (e.g., "xc7z020"). Required if > 1 FPGA is on the JTAG chain.
         hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
@@ -371,6 +387,7 @@ def xilinx_run_hw_ila_tool(
             trigger_conditions=trigger_conditions,
             trigger_immediate=trigger_immediate,
             trigger_position=trigger_position,
+            data_depth=data_depth,
             target_mask=target_mask,
             device_mask=device_mask,
             hw_server_url=hw_server_url,
@@ -394,6 +411,419 @@ def xilinx_reset_run_tool(work_dir: str = ".") -> str:
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_reset_run`: {str(e)}"
 
+
+
+@mcp_app.tool(name="xilinx_inspect_bd")
+def xilinx_inspect_bd_tool(work_dir: str = ".", bd_name: str = "") -> str:
+    """
+    BD Inspection (Vivado `get_bd_cells` / `get_bd_pins` / `get_bd_intf_pins`): Inspects the Block Design
+    in `build/bd_proj/` and lists all IP cells, external ports, exact pin/interface names, connection status, and AXI address map.
+    Always call this before connecting pins or modifying an existing Block Design.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_inspect_bd(work_dir=work_dir, bd_name=bd_name)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_inspect_bd`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_bd_add_ip")
+def xilinx_bd_add_ip_tool(
+    cell_name: str,
+    work_dir: str = ".",
+    ip_vlnv: str = "",
+    module_name: str = "",
+    rtl_files: str = "",
+    config_dict: str = "",
+    run_automation: bool = False,
+    automation_rule: str = "",
+    automation_options: str = "",
+    bd_name: str = "",
+) -> str:
+    """
+    BD Step 2 (Vivado `create_bd_cell` + `apply_bd_automation` + `regenerate_bd_layout`):
+    Adds a Xilinx IP core (via `ip_vlnv`) OR a custom RTL module (via `module_name` + `rtl_files`)
+    to the Block Design, optionally applies board/AXI automation, updates GUI layout, and lists all cell pins.
+
+    Args:
+        cell_name: Instance name in Block Design, e.g. "processing_system7_0" or "axi_gpio_0" (required).
+        work_dir: Relative project directory (always pass ".").
+        ip_vlnv: Exact Xilinx IP VLNV identifier, e.g. "xilinx.com:ip:processing_system7:5.5" or "xilinx.com:ip:axi_gpio:2.0".
+        module_name: Custom RTL module name to instantiate via `-type module` (use instead of `ip_vlnv`).
+        rtl_files: Comma-separated relative `.v`/`.sv` files needed when `module_name` is used.
+        config_dict: Optional comma-separated IP configuration pairs, e.g. "CONFIG.C_GPIO_WIDTH=2, CONFIG.C_ALL_OUTPUTS=1".
+        run_automation: Run Vivado `apply_bd_automation` after adding the cell (default: False).
+        automation_rule: Automation rule VLNV when `run_automation=True` (e.g., "xilinx.com:bd_rule:processing_system7" or "xilinx.com:bd_rule:axi4").
+        automation_options: Tcl dictionary options for `apply_bd_automation` (e.g., "Master {/processing_system7_0/M_AXI_GP0} Clk {Auto}").
+        bd_name: Optional Block Design name if multiple exist.
+    """
+    try:
+        return xilinx_bd_add_ip(
+            work_dir=work_dir,
+            cell_name=cell_name,
+            ip_vlnv=ip_vlnv,
+            module_name=module_name,
+            rtl_files=rtl_files,
+            config_dict=config_dict,
+            run_automation=run_automation,
+            automation_rule=automation_rule,
+            automation_options=automation_options,
+            bd_name=bd_name,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_bd_add_ip`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_bd_connect")
+def xilinx_bd_connect_tool(
+    source: str,
+    work_dir: str = ".",
+    target: str = "",
+    make_external: bool = False,
+    external_name: str = "",
+    bd_name: str = "",
+) -> str:
+    """
+    BD Step 3 (Vivado `connect_bd_net` / `connect_bd_intf_net` / `make_bd_pins_external`):
+    Connects two exact Block Design pins/interfaces (`source` -> `target`) OR promotes `source`
+    to an external top-level port/interface (`make_external=True`).
+
+    Args:
+        source: Exact source BD pin or interface pin from `xilinx_inspect_bd`, e.g. "processing_system7_0/FCLK_CLK0" (required).
+        work_dir: Relative project directory (always pass ".").
+        target: Exact destination BD pin or interface pin, e.g. "axi_gpio_0/s_axi_aclk" (required unless `make_external=True`).
+        make_external: Promote `source` pin/interface to an external top-level port (default: False).
+        external_name: Optional external port name when `make_external=True` (e.g., "LED").
+        bd_name: Optional Block Design name if multiple exist.
+    """
+    try:
+        return xilinx_bd_connect(
+            work_dir=work_dir,
+            source=source,
+            target=target,
+            make_external=make_external,
+            external_name=external_name,
+            bd_name=bd_name,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_bd_connect`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_generate_bd_wrapper")
+def xilinx_generate_bd_wrapper_tool(
+    work_dir: str = ".",
+    bd_name: str = "",
+    assign_addresses: bool = True,
+) -> str:
+    """
+    BD Step 4 (Vivado `validate_bd_design` + `generate_target all` + `make_wrapper -top`):
+    Validates the Block Design, assigns AXI address segments, generates all IP targets,
+    and creates `<bd_name>_wrapper.v` in `work_dir` ready for `xilinx_synth_design`.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple exist.
+        assign_addresses: Automatically assign unmapped AXI address segments via `assign_bd_address` (default: True).
+    """
+    try:
+        return xilinx_generate_bd_wrapper(
+            work_dir=work_dir,
+            bd_name=bd_name,
+            assign_addresses=assign_addresses,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_generate_bd_wrapper`: {str(e)}"
+@mcp_app.tool(name="xilinx_find_libraries")
+def xilinx_find_libraries_tool(
+    search_dir: str = ".",
+    bd_file: str = "",
+    max_depth: int = 5,
+) -> str:
+    """
+    (Discovery - `.bd` dependency parser + IP-XACT `component.xml` & `board.xml` scanner):
+    Parses a `.bd` file (if provided) to list required third-party IP VLNVs, custom HDL modules,
+    and target `part`/`board_part`, and scans `search_dir` to locate exact `ip_repo_paths`
+    and `board_repo_path` directories on disk. Always call this when working with `.bd` files
+    or third-party IP cores so you never guess repository paths.
+
+    Args:
+        search_dir: Directory path to scan for `component.xml` and `board.xml` (default: ".", or parent/repo dir like ".." or "/path/to/ip_repo").
+        bd_file: Optional relative path to a `.bd` file (e.g., "gpu.bd") to extract its required external IPs and HDL module references.
+        max_depth: Maximum folder recursion depth during scan (default: 5).
+    """
+    try:
+        return xilinx_find_libraries(
+            search_dir=search_dir,
+            bd_file=bd_file,
+            max_depth=max_depth,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_find_libraries`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_create_bd")
+def xilinx_create_bd_tool(
+    part: str,
+    work_dir: str = ".",
+    bd_name: str = "gpu",
+    source_bd_file: str = "",
+    ip_repo_paths: str = "",
+    board_part: str = "",
+    board_repo_path: str = "",
+    force: bool = True,
+) -> str:
+    """
+    BD Step 1 (Vivado `create_project` + `create_bd_design` / `import_files`): Creates a persistent Vivado project
+    in `build/bd_proj/` (openable in Vivado GUI) and either creates an empty Block Design or imports an existing `.bd` / `.tcl` file.
+    Automatically adds local `.v`/`.sv` RTL files from `work_dir` and configures `ip_repo_paths` / `board_repo_path`.
+
+    Args:
+        part: Exact AMD/Xilinx FPGA/SoC part number, e.g. "xc7z020clg484-1" (required; never guess).
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Block Design name (default: "gpu").
+        source_bd_file: Optional relative path to an existing `.bd` or `.tcl` file to import (e.g., "gpu.bd").
+        ip_repo_paths: Optional comma-separated paths to third-party IP repositories (discovered via `xilinx_find_libraries`).
+        board_part: Optional exact board part VLNV from board files.
+        board_repo_path: Optional directory containing custom board definition folders (`board.xml`).
+        force: Overwrite existing `build/bd_proj` if True (default: True).
+    """
+    try:
+        return xilinx_create_bd(
+            work_dir=work_dir,
+            part=part,
+            bd_name=bd_name,
+            source_bd_file=source_bd_file,
+            ip_repo_paths=ip_repo_paths,
+            board_part=board_part,
+            board_repo_path=board_repo_path,
+            force=force,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_create_bd`: {str(e)}"
+@mcp_app.tool(name="xilinx_report_ip_status")
+def xilinx_report_ip_status_tool(
+    work_dir: str = ".",
+    bd_name: str = "",
+) -> str:
+    """
+    (Vivado `update_ip_catalog` + `report_ip_status`): Verifies whether all IP cores in the
+    Block Design (`build/bd_proj/`) match the latest versions and file timestamps in `ip_repo_paths`.
+    Always call this after importing a `.bd` project in CI/CD or shared IP workflows; if any IP
+    is out-of-date or modified on disk, ask the user whether to upgrade before proceeding.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_report_ip_status(work_dir=work_dir, bd_name=bd_name)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_ip_status`: {str(e)}"
+@mcp_app.tool(name="xilinx_upgrade_ip")
+def xilinx_upgrade_ip_tool(
+    work_dir: str = ".",
+    ip_names: str = "",
+    bd_name: str = "",
+) -> str:
+    """
+    (Vivado `upgrade_ip`): Upgrades locked or out-of-date IP cores in the Block Design
+    (`build/bd_proj/`) to match the active Vivado version and `ip_repo_paths`.
+    Strict CI/CD rule: NEVER call this automatically—only call AFTER `xilinx_report_ip_status`
+    and explicit user approval.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        ip_names: Optional comma-separated IP instance names to upgrade (e.g., "gpu_rgb2dvi_0_0, gpu_clk_wiz_0_0"). Leave empty to upgrade all locked/out-of-date IPs in the BD.
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_upgrade_ip(work_dir=work_dir, ip_names=ip_names, bd_name=bd_name)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_upgrade_ip`: {str(e)}"
+@mcp_app.tool(name="xilinx_report_timing_summary")
+def xilinx_report_timing_summary_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+    max_paths: int = 5,
+    check_cdc: bool = True,
+) -> str:
+    """
+    (Vivado `report_timing_summary` + `report_clock_interaction`): Opens a `.dcp` checkpoint
+    (`build/post_route.dcp` or `build/post_synth.dcp`) and extracts setup/hold timing summary
+    (WNS, TNS, WHS, THS), worst critical paths (`Source`, `Destination`, `Slack`, `Data Path Delay`),
+    and clock-domain crossing (CDC) safety status. Call this whenever `xilinx_implement_design`
+    reports timing violations (`WNS < 0`) or when verifying multi-clock designs.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        dcp_filename: Relative `.dcp` checkpoint path (default: "build/post_route.dcp"; can also inspect "build/post_synth.dcp").
+        max_paths: Number of worst timing paths to extract (1..50, default: 5).
+        check_cdc: Also run `report_clock_interaction` to check clock-domain crossings (default: True).
+    """
+    try:
+        return xilinx_report_timing_summary(
+            work_dir=work_dir,
+            dcp_filename=dcp_filename,
+            max_paths=max_paths,
+            check_cdc=check_cdc,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_timing_summary`: {str(e)}"
+@mcp_app.tool(name="xilinx_report_timing_summary")
+def xilinx_report_timing_summary_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+    max_paths: int = 5,
+    check_cdc: bool = True,
+) -> str:
+    """
+    (Vivado `report_timing_summary` + `report_clock_interaction`): Opens a `.dcp` checkpoint
+    (`build/post_route.dcp` or `build/post_synth.dcp`) and extracts setup/hold timing summary
+    (WNS, TNS, WHS, THS), worst critical paths (`Source`, `Destination`, `Slack`, `Data Path Delay`),
+    and clock-domain crossing (CDC) safety status. Call this whenever `xilinx_implement_design`
+    reports timing violations (`WNS < 0`) or when verifying multi-clock designs.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        dcp_filename: Relative `.dcp` checkpoint path (default: "build/post_route.dcp"; can also inspect "build/post_synth.dcp").
+        max_paths: Number of worst timing paths to extract (1..50, default: 5).
+        check_cdc: Also run `report_clock_interaction` to check clock-domain crossings (default: True).
+    """
+    try:
+        return xilinx_report_timing_summary(
+            work_dir=work_dir,
+            dcp_filename=dcp_filename,
+            max_paths=max_paths,
+            check_cdc=check_cdc,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_timing_summary`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_bd_set_property")
+def xilinx_bd_set_property_tool(
+    cell_name: str,
+    config_dict: str,
+    work_dir: str = ".",
+    bd_name: str = "",
+) -> str:
+    """
+    BD Edit (Vivado `set_property -dict [list CONFIG.PARAM VALUE] [get_bd_cells ...]`):
+    Modifies configuration parameters (`CONFIG.*`) of an existing IP cell in the Block Design
+    (`build/bd_proj/`) without deleting or recreating it, updates GUI layout (`regenerate_bd_layout`),
+    and saves `.bd`/`.xpr` + `.tcl`.
+
+    Args:
+        cell_name: Exact IP instance name from `xilinx_inspect_bd`, e.g. "clk_wiz_0" or "axi_gpio_0" (required).
+        config_dict: Comma-separated configuration pairs, e.g. "CONFIG.CLKOUT1_REQUESTED_OUT_FREQ=148.5, CONFIG.USE_RESET=false" (required).
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_bd_set_property(
+            work_dir=work_dir,
+            cell_name=cell_name,
+            config_dict=config_dict,
+            bd_name=bd_name,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_bd_set_property`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_bd_delete")
+def xilinx_bd_delete_tool(
+    objects: str,
+    work_dir: str = ".",
+    bd_name: str = "",
+) -> str:
+    """
+    BD Edit (Vivado `delete_bd_objs`): Deletes specified IP cells, nets, interface nets, or external ports
+    from the Block Design (`build/bd_proj/`), updates GUI layout (`regenerate_bd_layout`),
+    and saves `.bd`/`.xpr` + `.tcl`.
+
+    Args:
+        objects: Comma-separated exact BD object names from `xilinx_inspect_bd` (e.g., "axi_gpio_0, user_leds" or "processing_system7_0/FCLK_CLK0") (required).
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_bd_delete(
+            work_dir=work_dir,
+            objects=objects,
+            bd_name=bd_name,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_bd_delete`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_get_hw_vios")
+def xilinx_get_hw_vios_tool(
+    target_mask: str = "",
+    device_mask: str = "",
+    ltx_path: str = "",
+    hw_server_url: str = "127.0.0.1:3121",
+) -> str:
+    """
+    (Vivado `get_hw_vios` / `refresh_hw_vio`): Scans connected JTAG hardware for Virtual Input/Output (VIO) cores,
+    lists all input (`probe_in`) and output (`probe_out`) probes, their bit widths, and current live values.
+    Call this before `xilinx_set_hw_vio` to discover exact `vio_name` and output probe names.
+
+    Args:
+        target_mask: JTAG target substring/serial filter. Required if > 1 JTAG target is connected.
+        device_mask: FPGA device substring filter (e.g., "xc7z020"). Required if > 1 FPGA is on the chain.
+        ltx_path: Relative path to the `.ltx` debug probes file (e.g., "build/design_top.ltx") to resolve probe names.
+        hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
+    """
+    try:
+        return xilinx_get_hw_vios(
+            target_mask=target_mask,
+            device_mask=device_mask,
+            ltx_path=ltx_path,
+            hw_server_url=hw_server_url,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_get_hw_vios`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_set_hw_vio")
+def xilinx_set_hw_vio_tool(
+    vio_name: str,
+    probe_values: str,
+    ltx_path: str = "",
+    radix: str = "HEX",
+    target_mask: str = "",
+    device_mask: str = "",
+    hw_server_url: str = "127.0.0.1:3121",
+) -> str:
+    """
+    (Vivado `set_property OUTPUT_VALUE` + `commit_hw_vio` + `refresh_hw_vio`): Drives virtual output
+    probes (`probe_out`) on a hardware VIO core over JTAG without touching physical board buttons/switches,
+    commits the values to the FPGA fabric, and reads back updated VIO probe states.
+
+    Args:
+        vio_name: Exact VIO core name from `xilinx_get_hw_vios`, e.g. "hw_vio_1" (required; never guess).
+        probe_values: Comma-separated `probe_name=value` assignments for output probes (e.g., "rst_n=1, mode_sel=3" or "data_in=FF") (required).
+        ltx_path: Relative path to the `.ltx` debug probes file (e.g., "build/design_top.ltx") to resolve probe names.
+        radix: Value radix for `OUTPUT_VALUE` ("HEX", "BINARY", or "UNSIGNED", default: "HEX").
+        target_mask: JTAG target substring/serial filter. Required if > 1 JTAG target is connected.
+        device_mask: FPGA device substring filter (e.g., "xc7z020"). Required if > 1 FPGA is on the chain.
+        hw_server_url: Hardware server host and port (default: "127.0.0.1:3121").
+    """
+    try:
+        return xilinx_set_hw_vio(
+            vio_name=vio_name,
+            probe_values=probe_values,
+            ltx_path=ltx_path,
+            radix=radix,
+            target_mask=target_mask,
+            device_mask=device_mask,
+            hw_server_url=hw_server_url,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_set_hw_vio`: {str(e)}"
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT

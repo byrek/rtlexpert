@@ -14,10 +14,15 @@ from .common import (
 )
 
 
-def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], max_samples: int = 32) -> str:
+def _render_ila_ascii_waveform(
+    header_cols: list[str],
+    rows: list[list[str]],
+    max_samples: int = 0,
+    term_width: int = 0,
+) -> str:
     """
-    Renders captured ILA CSV samples as a clean monospace ASCII digital timing diagram
-    (1-bit signals with rising/falling edges, multi-bit buses with value transitions).
+    Renders captured ILA CSV samples as a clean monospace ASCII digital timing diagram,
+    centered around the hardware TRIGGER sample and auto-fitted to terminal width.
     """
     if not header_cols or not rows:
         return ""
@@ -30,17 +35,44 @@ def _render_ila_ascii_waveform(header_cols: list[str], rows: list[list[str]], ma
     if not sig_indices:
         return ""
 
-    trimmed_rows = rows[:max_samples]
-    n_samples = len(trimmed_rows)
-
     short_names = [header_cols[i].split("/")[-1] for i in sig_indices]
     label_width = max(max((len(s) for s in short_names), default=6), 6)
 
+    if max_samples <= 0:
+        cols = term_width if term_width > 0 else shutil.get_terminal_size(fallback=(100, 24)).columns
+        max_samples = max(12, (cols - label_width - 6) // 4)
+
+    trig_col = next((i for i, name in enumerate(header_cols) if name.strip().upper() == "TRIGGER"), None)
+    trig_row_idx = 0
+    if trig_col is not None:
+        for r_idx, r in enumerate(rows):
+            if trig_col < len(r) and r[trig_col].strip() == "1":
+                trig_row_idx = r_idx
+                break
+
+    pre_samples = max_samples // 3
+    start_idx = max(0, trig_row_idx - pre_samples)
+    if start_idx + max_samples > len(rows):
+        start_idx = max(0, len(rows) - max_samples)
+    trimmed_rows = rows[start_idx : start_idx + max_samples]
+    n_samples = len(trimmed_rows)
+
+    sample_col = next((i for i, name in enumerate(header_cols) if "sample in window" in name.lower()), None)
     tick_line = " " * (label_width + 3)
-    for idx in range(n_samples):
-        if idx % 4 == 0:
-            lbl = str(idx)
-            tick_line += lbl.ljust(4)
+    for local_idx, r in enumerate(trimmed_rows):
+        abs_idx = (
+            int(r[sample_col].strip())
+            if (sample_col is not None and sample_col < len(r) and r[sample_col].strip().isdigit())
+            else (start_idx + local_idx)
+        )
+        is_trig = (start_idx + local_idx) == trig_row_idx and trig_col is not None
+        if is_trig:
+            tick_line += f"T{abs_idx}".ljust(4)[:4]
+        elif local_idx % 4 == 0:
+            tick_line += str(abs_idx).ljust(4)[:4]
+        else:
+            tick_line += "    "
+
     tick_line = tick_line[: label_width + 3 + n_samples * 4]
     sep_line = "-" * label_width + "-+-" + "-" * (n_samples * 4)
 
@@ -82,6 +114,7 @@ def xilinx_run_hw_ila(
     trigger_conditions: str = "",
     trigger_immediate: bool = False,
     trigger_position: int = 16,
+    data_depth: int = 0,
     target_mask: str = "",
     device_mask: str = "",
     hw_server_url: str = "127.0.0.1:3121",
@@ -90,11 +123,18 @@ def xilinx_run_hw_ila(
 ) -> str:
     """
     (Vivado `run_hw_ila` / `wait_on_hw_ila` / `upload_hw_ila_data`): Arms an exact ILA core
-    on hardware without silent fallbacks, waits for explicit trigger conditions (or `-trigger_now`),
-    uploads the sample buffer, and formats an ASCII waveform table.
+    on hardware without silent fallbacks, optionally configures `CONTROL.DATA_DEPTH`,
+    waits for explicit trigger conditions (levels or edges 1'bR/1'bF/1'bB) or `-trigger_now`,
+    uploads the sample buffer, and formats a terminal-fitted ASCII waveform centered on the trigger.
     """
     if not ila_name or not ila_name.strip():
         return "STATUS: ERROR - `ila_name` is required (e.g., 'hw_ila_1'). Call `xilinx_get_hw_ilas` first."
+
+    if data_depth < 0 or (data_depth > 0 and (data_depth & (data_depth - 1)) != 0):
+        return f"STATUS: ERROR - `data_depth` must be 0 (full core depth) or a power of 2 (e.g., 64, 128, 256, 512, 1024), got {data_depth}."
+
+    if trigger_position < 0 or (data_depth > 0 and trigger_position >= data_depth):
+        return f"STATUS: ERROR - `trigger_position` ({trigger_position}) must be within [0, data_depth - 1]."
 
     clean_ila_name = ila_name.strip()
 
@@ -117,6 +157,15 @@ def xilinx_run_hw_ila(
         "reset_hw_ila [get_hw_ilas $ila]",
         "set_property CONTROL.TRIGGER_CONDITION AND $ila",
     ]
+    if data_depth > 0:
+        trig_tcl_lines.append(
+            f'set max_d [get_property STATIC.MAX_DATA_DEPTH $ila]\n'
+            f'if {{{data_depth} > $max_d}} {{\n'
+            f'    puts "ERROR: Requested data_depth={data_depth} exceeds STATIC.MAX_DATA_DEPTH=$max_d."\n'
+            f'    exit 1\n'
+            f'}}\n'
+            f'set_property CONTROL.DATA_DEPTH {data_depth} $ila'
+        )
 
     if trigger_immediate:
         if trigger_conditions and trigger_conditions.strip():
@@ -131,6 +180,14 @@ def xilinx_run_hw_ila(
             )
         trig_tcl_lines.append(f"set_property CONTROL.TRIGGER_POSITION {trigger_position} $ila")
         trig_tcl_lines.append('set run_flags ""')
+        op_map = {
+            "==": "eq",
+            "!=": "neq",
+            "<": "lt",
+            ">": "gt",
+            "<=": "lte",
+            ">=": "gte",
+        }
         for cond in trigger_conditions.split(","):
             cond = cond.strip()
             if not cond:
@@ -142,14 +199,15 @@ def xilinx_run_hw_ila(
                     "Use exact probe name and Verilog literal, e.g., \"count_reg[3:0] == 4'h5\"."
                 )
             p_name, op, val = m.group(1), m.group(2), m.group(3).strip()
+            vivado_op = op_map[op]
             trig_tcl_lines.append(
                 f'set matched_p [get_hw_probes -quiet -of_objects $ila "{p_name}"]\n'
                 f'if {{[llength $matched_p] != 1}} {{\n'
                 f'    puts "ERROR: Exact trigger probe \'{p_name}\' not found in $ila (matched [llength $matched_p]). Call `xilinx_get_hw_ilas` to list exact probe names."\n'
                 f'    exit 1\n'
                 f'}}\n'
-                f'if {{[catch {{set_property TRIGGER_COMPARE_VALUE "{op}{val}" $matched_p}} trig_err]}} {{\n'
-                f'    puts "ERROR: Invalid trigger value \'{op}{val}\' for probe \'{p_name}\': $trig_err"\n'
+                f'if {{[catch {{set_property TRIGGER_COMPARE_VALUE "{vivado_op}{val}" $matched_p}} trig_err]}} {{\n'
+                f'    puts "ERROR: Invalid trigger value \'{vivado_op}{val}\' for probe \'{p_name}\': $trig_err"\n'
                 f'    exit 1\n'
                 f'}}'
             )
@@ -223,9 +281,8 @@ if {{[llength $ilas] != 1}} {{
 }}
 
 set ila [lindex $ilas 0]
-puts "CAP_ILA: $ila (DEPTH=[get_property CONTROL.DATA_DEPTH $ila])"
-
 {trig_block}
+puts "CAP_ILA: $ila (DEPTH=[get_property CONTROL.DATA_DEPTH $ila])"
 
 if {{$run_flags eq "-trigger_now"}} {{
     run_hw_ila -trigger_now $ila
@@ -273,21 +330,30 @@ exit 0
 
             header_cols = [c.strip() for c in csv_lines[0].split(",")]
             data_start = 2 if len(csv_lines) > 2 and csv_lines[1].startswith("Radix") else 1
-            sample_rows = csv_lines[data_start : data_start + max_rows]
+            all_rows = [[c.strip() for c in row.split(",")] for row in csv_lines[data_start:]]
+
+            ascii_wave = _render_ila_ascii_waveform(header_cols, all_rows)
+
+            trig_col = next((i for i, name in enumerate(header_cols) if name.strip().upper() == "TRIGGER"), None)
+            trig_idx = next(
+                (idx for idx, r in enumerate(all_rows) if trig_col is not None and trig_col < len(r) and r[trig_col] == "1"),
+                0,
+            )
+            tbl_start = max(0, trig_idx - (max_rows // 3))
+            if tbl_start + max_rows > len(all_rows):
+                tbl_start = max(0, len(all_rows) - max_rows)
+            table_rows = all_rows[tbl_start : tbl_start + max_rows]
 
             md_table = [
                 "| " + " | ".join(header_cols) + " |",
                 "| " + " | ".join("---" for _ in header_cols) + " |",
             ]
-            for row in sample_rows:
-                cols = [c.strip() for c in row.split(",")]
+            for cols in table_rows:
                 md_table.append("| " + " | ".join(cols) + " |")
-            parsed_rows = [[c.strip() for c in row.split(",")] for row in sample_rows]
-            ascii_wave = _render_ila_ascii_waveform(header_cols, parsed_rows, max_samples=24)
 
-            total_samples = len(csv_lines) - data_start
+            total_samples = len(all_rows)
             return (
-                f"STATUS: PASS - Captured {total_samples} ILA samples (showing first {len(sample_rows)} cycles):\n\n"
+                f"STATUS: PASS - Captured {total_samples} ILA samples (showing {len(table_rows)} cycles around trigger):\n\n"
                 f"{ascii_wave}\n\n"
                 + "\n".join(md_table)
             )

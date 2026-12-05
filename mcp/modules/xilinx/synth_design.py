@@ -71,6 +71,28 @@ def xilinx_synth_design(
     )
     if not ok_xdc:
         return xdc_block
+    bd_proj_dir = build_dir / "bd_proj"
+    bd_setup_tcl = ""
+    if bd_proj_dir.is_dir():
+        active_bds = sorted(bd_proj_dir.rglob("*.bd"))
+        if len(active_bds) > 1:
+            names = ", ".join(b.name for b in active_bds)
+            return f"STATUS: ERROR - Multiple `.bd` files found in `build/bd_proj` ({names})."
+        if len(active_bds) == 1:
+            bd_file = active_bds[0].resolve()
+            bd_tcl_lines = []
+            # Propagate ip_repo_paths from the BD project if configured
+            xprs = sorted(bd_proj_dir.glob("*.xpr"))
+            if xprs:
+                xpr_text = xprs[0].read_text(encoding="utf-8", errors="ignore")
+                import re as _re
+                m_repo = _re.search(r'<Option Name="IPRepoPath" Val="([^"]+)"', xpr_text)
+                if m_repo and m_repo.group(1).strip():
+                    bd_tcl_lines.append(f'set_property ip_repo_paths [list "{m_repo.group(1).strip()}"] [current_project]')
+                    bd_tcl_lines.append("update_ip_catalog -rebuild")
+            bd_tcl_lines.append(f'read_bd "{bd_file}"')
+            bd_tcl_lines.append(f'generate_target synthesis [get_files "{bd_file}"]')
+            bd_setup_tcl = "\n".join(bd_tcl_lines)
 
     tcl_script = f"""
 set_part {part}

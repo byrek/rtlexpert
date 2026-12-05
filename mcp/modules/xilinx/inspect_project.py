@@ -26,6 +26,14 @@ def xilinx_inspect_project(work_dir: str = ".") -> str:
     xdc_files = sorted(project_dir.glob("*.xdc"))
     xpr_files = sorted(project_dir.glob("*.xpr"))
 
+    bd_files = sorted(
+        f for f in project_dir.rglob("*.bd")
+        if "build" not in f.relative_to(project_dir).parts or "bd_proj" in f.relative_to(project_dir).parts
+    )
+
+    has_local_repos = any(project_dir.glob("**/component.xml")) or any(project_dir.glob("**/board.xml"))
+
+
     source_files = rtl_files + xdc_files
     latest_src_mtime = max((f.stat().st_mtime for f in source_files), default=0.0)
 
@@ -106,6 +114,17 @@ def xilinx_inspect_project(work_dir: str = ".") -> str:
     ]
     if xpr_files:
         report.append("Vivado Project Files (.xpr): " + ", ".join(f.name for f in xpr_files))
+    if bd_files:
+        report.append(
+            "Block Designs (.bd): "
+            + ", ".join(rel_path(f, project_dir) for f in bd_files)
+            + " (use `xilinx_find_libraries` / `xilinx_create_bd` / `xilinx_inspect_bd` to inspect BD dependencies and cells)"
+        )
+    elif has_local_repos:
+        report.append(
+            "Local IP/Board Definitions Detected: call `xilinx_find_libraries` to discover exact `ip_repo_paths` / `board_repo_path`."
+        )
+
     if hw_artifacts:
         rel_artifacts = [rel_path(f, project_dir) for f in hw_artifacts]
         report.append("Hardware & PetaLinux Artifacts (in build/): " + ", ".join(rel_artifacts))
