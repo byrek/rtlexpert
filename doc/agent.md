@@ -1,8 +1,8 @@
 # Paths
 To begin, you must export in advance:
 ```
-source /path/to/Python venv/bin/activate
-source /path/to/Vivado/settings64.sh
+$source /path/to/Python venv/bin/activate
+$source /path/to/Vivado/settings64.sh
 ```
 
 ## Local LLM Server & Goose Agent Setup
