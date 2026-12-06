@@ -673,36 +673,6 @@ def xilinx_report_timing_summary_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_report_timing_summary`: {str(e)}"
-@mcp_app.tool(name="xilinx_report_timing_summary")
-def xilinx_report_timing_summary_tool(
-    work_dir: str = ".",
-    dcp_filename: str = "build/post_route.dcp",
-    max_paths: int = 5,
-    check_cdc: bool = True,
-) -> str:
-    """
-    (Vivado `report_timing_summary` + `report_clock_interaction`): Opens a `.dcp` checkpoint
-    (`build/post_route.dcp` or `build/post_synth.dcp`) and extracts setup/hold timing summary
-    (WNS, TNS, WHS, THS), worst critical paths (`Source`, `Destination`, `Slack`, `Data Path Delay`),
-    and clock-domain crossing (CDC) safety status. Call this whenever `xilinx_implement_design`
-    reports timing violations (`WNS < 0`) or when verifying multi-clock designs.
-
-    Args:
-        work_dir: Relative project directory (always pass ".").
-        dcp_filename: Relative `.dcp` checkpoint path (default: "build/post_route.dcp"; can also inspect "build/post_synth.dcp").
-        max_paths: Number of worst timing paths to extract (1..50, default: 5).
-        check_cdc: Also run `report_clock_interaction` to check clock-domain crossings (default: True).
-    """
-    try:
-        return xilinx_report_timing_summary(
-            work_dir=work_dir,
-            dcp_filename=dcp_filename,
-            max_paths=max_paths,
-            check_cdc=check_cdc,
-        )
-    except Exception as e:
-        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_timing_summary`: {str(e)}"
-
 
 @mcp_app.tool(name="xilinx_bd_set_property")
 def xilinx_bd_set_property_tool(

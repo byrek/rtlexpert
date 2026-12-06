@@ -94,9 +94,11 @@ def xilinx_synth_design(
             add_cmds.append(
                 f'if {{[llength [get_files -quiet "{resolved_f}"]] == 0}} {{ add_files -norecurse "{resolved_f}" }}'
             )
+        add_cmds.append(f'set_property synth_checkpoint_mode None [get_files "{bd_file}"]')
         add_cmds.append(f'generate_target synthesis [get_files "{bd_file}"]')
         add_cmds.append("update_compile_order -fileset sources_1")
         setup_block = "\n".join(add_cmds)
+
         close_block = "close_project"
     else:
         read_cmds = [f'create_project -in_memory -part "{clean_part}"']
