@@ -26,6 +26,17 @@ modules/
 
 ---
 
+### Staged CI/CD Pipeline (`Stage 1` – `Stage 4`)
+
+| Stage | Trigger | Typical Duration | Layer-1 Tools (Xilinx) | Pass / Fail Gate Criteria |
+| :--- | :--- | :--- | :--- | :--- |
+| **Stage 1:** `stage1_lint_sim` | Every `push` / `PR` | `10 s – 60 s` | `xilinx_inspect_project`<br>`xilinx_report_ip_status`<br>`xilinx_xsim` *(optional)* | • Valid project source layout<br>• `0` locked or outdated IPs (`fail_on_locked_ip=true`)<br>• All RTL testbenches pass (`run_sim=True`) |
+| **Stage 2:** `stage2_synth_structural` | `PR` to `main` / `develop` | `1 min – 4 min` | `xilinx_generate_bd_wrapper`<br>`xilinx_synth_design`<br>`xilinx_report_drc` (`post_synth`)<br>`xilinx_report_methodology` | • Clean synthesis with `0` errors<br>• `UNCONSTRAINED_PORTS_COUNT <= max_unconstrained_ios` (`0`)<br>• `CDC_VIOLATION_GROUPS <= max_cdc_violation_groups` (`0`) |
+| **Stage 3:** `stage3_pnr_signoff` | Merge to `main` / `Nightly` | `3 min – 15 min` | `xilinx_implement_design`<br>`xilinx_report_timing_summary`<br>`xilinx_report_drc` (`post_route`)<br>`xilinx_report_power` | • Post-route timing met: `WNS >= min_wns_ns` & `WHS >= min_whs_ns`<br>• `DRC_VIOLATION_GROUPS <= max_drc_violation_groups`<br>• `Total Power <= max_total_power_w` & `Junction Temp <= max_junction_temp_c` |
+| **Stage 4:** `stage4_release_artifacts` | Release tag (`v*.*.*`) | `30 s – 2 min` | `xilinx_write_bitstream`<br>`xilinx_write_project_tcl` | • Generates `.bit`, `.bin`, `.ltx` (and optional `.xsa`)<br>• Exports portable `build/recreate_project.tcl` for Git/CI |
+
+---
+
 ### Toolchain & Source Versioning (`build/cicd_manifest.json`)
 
 Before executing Stage 1, `manifest.py` captures an immutable fingerprint of the execution environment and writes it to `build/cicd_manifest.json`:
@@ -62,52 +73,21 @@ Default sign-off thresholds defined in `CIGatePolicy` (`modules/cicd/policy.py`)
 
 ---
 
-### Staged CI/CD Pipeline (`Stage 1` – `Stage 4`)
-
-#### Stage 1: `stage1_lint_sim` *(Fast Lint, IP Revision Lock & RTL Simulation)*
-* **Typical Duration:** `10 s – 60 s`
-* **Layer-1 Tools Invoked (Xilinx):** `xilinx_inspect_project`, `xilinx_report_ip_status`, optional `xilinx_xsim`
-* **Pass / Fail Criteria:**
-  * Valid project file structure,
-  * Zero locked or out-of-date IP cores (`STATUS=LOCKED` / `UPGRADE_AVAILABLE` when `fail_on_locked_ip=true`),
-  * All RTL testbenches pass (`run_sim=True`).
-
-#### Stage 2: `stage2_synth_structural` *(Synthesis, I/O Pinout & Structural CDC)*
-* **Typical Duration:** `1 min – 4 min`
-* **Layer-1 Tools Invoked (Xilinx):** `xilinx_generate_bd_wrapper` (when `build/bd_proj` exists), `xilinx_synth_design`, `xilinx_report_drc` (`post_synth.dcp`), `xilinx_report_methodology` (`post_synth.dcp`)
-* **Pass / Fail Criteria:**
-  * Clean synthesis without errors,
-  * `UNCONSTRAINED_PORTS_COUNT <= max_unconstrained_ios` (default: `0`),
-  * `CDC_VIOLATION_GROUPS <= max_cdc_violation_groups` (default: `0`).
-
-#### Stage 3: `stage3_pnr_signoff` *(Place & Route, Timing, DRC & Power Sign-Off)*
-* **Typical Duration:** `3 min – 15 min`
-* **Layer-1 Tools Invoked (Xilinx):** `xilinx_implement_design` (`allow_unconstrained_pins=False`), `xilinx_report_timing_summary`, `xilinx_report_drc` (`post_route.dcp`), `xilinx_report_power`
-* **Pass / Fail Criteria:**
-  * Post-route timing closure met: `WNS >= min_wns_ns` and `WHS >= min_whs_ns`,
-  * `DRC_VIOLATION_GROUPS <= max_drc_violation_groups`,
-  * `Total On-Chip Power <= max_total_power_w` and `Junction Temp <= max_junction_temp_c`.
-
-#### Stage 4: `stage4_release_artifacts` *(Hardware Binaries & Portable TCL Export)*
-* **Typical Duration:** `30 s – 2 min`
-* **Layer-1 Tools Invoked (Xilinx):** `xilinx_write_bitstream`, `xilinx_write_project_tcl`
-* **Pass / Fail Criteria:**
-  * Successful generation of hardware binaries (`.bit`, `.bin`, `.ltx`, optional `.xsa`),
-  * Clean export of portable `build/recreate_project.tcl` for Git version control and headless CI reconstruction.
-
----
-
 ### MCP Tool Reference: `cicd_run_pipeline`
 
 Executes the staged CI/CD queue from `Stage 1` up to `max_stage` using **Fail-Fast** execution (`stop_on_fail=True`).
 
-* **`work_dir`** (`string`, default: `"."`) — Relative path to the project directory.
-* **`vendor`** (`string`, default: `"xilinx"`) — EDA toolchain adapter (`"xilinx"`, extensible to `"altera"`, `"yosys"`).
-* **`top_module`** (`string`, required when `max_stage >= 2`) — Exact top-level RTL/wrapper module name (e.g., `"gpu_wrapper"`).
-* **`part`** (`string`, required when `max_stage >= 2`) — Exact target FPGA/SoC part identifier (e.g., `"xc7z020clg484-1"`).
-* **`xdc_filename`** (`string`, optional) — Relative path to the `.xdc` constraints file.
-* **`max_stage`** (`integer`, `1..4`, default: `3`) — Highest CI/CD stage to execute.
-* **`run_sim`** (`boolean`, default: `false`) — Run RTL testbench simulation during `Stage 1`.
-* **`export_xsa`** (`boolean`, default: `false`) — Export fixed hardware `.xsa` platform during `Stage 4`.
-* **`ip_repo_paths`** (`string`, optional) — Comma-separated IP repository paths to fingerprint in `build/cicd_manifest.json`.
-* **`stop_on_fail`** (`boolean`, default: `true`) — Abort remaining stages immediately on the first gate failure.
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative path to the project directory (always pass `"."`). |
+| `vendor` | `string` | No | `"xilinx"` | EDA toolchain adapter (`"xilinx"`, extensible to `"altera"`, `"yosys"`). |
+| `top_module` | `string` | Cond. | `""` | Exact top-level RTL/wrapper module name (required when `max_stage >= 2`). |
+| `part` | `string` | Cond. | `""` | Exact target FPGA/SoC part identifier (required when `max_stage >= 2`). |
+| `xdc_filename` | `string` | No | `""` | Relative path to the `.xdc` constraints file. |
+| `max_stage` | `integer` | No | `3` | Highest CI/CD stage to execute (`1`..`4`). |
+| `run_sim` | `boolean` | No | `false` | Run RTL testbench simulation during `Stage 1`. |
+| `export_xsa` | `boolean` | No | `false` | Export fixed hardware `.xsa` platform during `Stage 4`. |
+| `ip_repo_paths` | `string` | No | `""` | Comma-separated IP repository paths to fingerprint in `build/cicd_manifest.json`. |
+| `stop_on_fail` | `boolean` | No | `true` | Abort remaining stages immediately on the first gate failure. |
+
+* **Returns (`STATUS: PASS` or `STATUS: FAIL`):** Run ID, relative path to `build/cicd_manifest.json`, detected EDA toolchain build version, pipeline script SHA-256 digest, and per-stage pass/fail verdicts with durations.
