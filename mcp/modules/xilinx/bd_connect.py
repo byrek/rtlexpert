@@ -59,31 +59,39 @@ def xilinx_bd_connect(
     log_path = bd_proj_dir / "bd_connect.log"
 
     if make_external:
-        rename_tcl = ""
-        if external_name and external_name.strip():
-            clean_ext = external_name.strip()
-            rename_tcl = (
-                f'if {{[llength $created_ext] > 0}} {{\n'
-                f'    set_property NAME "{clean_ext}" [lindex $created_ext 0]\n'
-                f'}}'
-            )
+        clean_ext = external_name.strip() if (external_name and external_name.strip()) else ""
+        rename_pin_tcl = (
+            f'set ext_p [get_bd_ports -quiet -of_objects [get_bd_nets -quiet -of_objects $src_pin]]\n'
+            f'if {{[llength $ext_p] == 1}} {{ set_property NAME "{clean_ext}" $ext_p }}\n'
+            if clean_ext
+            else ""
+        )
+        rename_intf_tcl = (
+            f'set ext_ip [get_bd_intf_ports -quiet -of_objects [get_bd_intf_nets -quiet -of_objects $src_intf]]\n'
+            f'if {{[llength $ext_ip] == 1}} {{ set_property NAME "{clean_ext}" $ext_ip }}\n'
+            if clean_ext
+            else ""
+        )
         action_tcl = f"""
 set src_pin [get_bd_pins -quiet "{clean_src}"]
 set src_intf [get_bd_intf_pins -quiet "{clean_src}"]
 if {{[llength $src_pin] == 1}} {{
-    set created_ext [make_bd_pins_external $src_pin]
-    {rename_tcl}
-    puts "BD_CONNECTED: EXTERNAL_PIN $created_ext <- {clean_src}"
+    make_bd_pins_external $src_pin
+    {rename_pin_tcl}
+    set final_p [get_bd_ports -quiet -of_objects [get_bd_nets -quiet -of_objects $src_pin]]
+    puts "BD_CONNECTED: EXTERNAL_PIN $final_p <- {clean_src}"
 }} elseif {{[llength $src_intf] == 1}} {{
-    set created_ext [make_bd_intf_pins_external $src_intf]
-    {rename_tcl}
-    puts "BD_CONNECTED: EXTERNAL_INTF $created_ext <- {clean_src}"
+    make_bd_intf_pins_external $src_intf
+    {rename_intf_tcl}
+    set final_ip [get_bd_intf_ports -quiet -of_objects [get_bd_intf_nets -quiet -of_objects $src_intf]]
+    puts "BD_CONNECTED: EXTERNAL_INTF $final_ip <- {clean_src}"
 }} else {{
     puts "ERROR: Source pin/interface '{clean_src}' not found in Block Design. Call `xilinx_inspect_bd` first."
     close_project
     exit 1
 }}
 """
+
     else:
         action_tcl = f"""
 set src_pin [get_bd_pins -quiet "{clean_src}"]
@@ -117,7 +125,7 @@ open_bd_design "{bd_file}"
 {action_tcl}
 regenerate_bd_layout
 save_bd_design
-write_bd_tcl -force "{tcl_export_path}"
+catch {{write_bd_tcl -force "{tcl_export_path}"}}
 close_project
 exit 0
 """

@@ -95,9 +95,15 @@ exit 0
                     wrapper_src = cand
             elif s.startswith("BD_ADDR_MAP:"):
                 addr_lines.append("  " + s)
-
         if wrapper_src is None:
-            return _format_vivado_failure("generate_bd_wrapper", raw_out, log_path, base_dir=project_dir)
+            err_msg = _format_vivado_failure("generate_bd_wrapper", raw_out, log_path, base_dir=project_dir)
+            if "BD 5-336" in raw_out or "is locked" in raw_out:
+                err_msg += (
+                    "\nACTION REQUIRED: The Block Design is locked (e.g., from an older Vivado version or missing `ip_repo_paths`). "
+                    "Do NOT call `xilinx_reset_run`. Call `xilinx_report_ip_status` and then `xilinx_upgrade_ip` (with user approval) first."
+                )
+            return err_msg
+
 
         final_wrapper_path = wrapper_src
         if copy_wrapper_to_workdir:

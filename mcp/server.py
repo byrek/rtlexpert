@@ -397,17 +397,18 @@ def xilinx_run_hw_ila_tool(
         return f"STATUS: ERROR - Unexpected failure during `xilinx_run_hw_ila`: {str(e)}"
 
 @mcp_app.tool(name="xilinx_reset_run")
-def xilinx_reset_run_tool(work_dir: str = ".") -> str:
+def xilinx_reset_run_tool(work_dir: str = ".", include_bd: bool = False) -> str:
     """
-    (Vivado `reset_run`): Cleans all generated build artifacts in `<work_dir>/build/`
-    (`.dcp`, `.bit`, `.bin`, `.ltx`, `.xsa`, `.rpt`, `.log`) without touching RTL/XDC source files.
-    Use this when you want to force a clean rebuild from scratch.
+    (Vivado `reset_run` equivalent): Safely deletes generated build checkpoints, reports, logs,
+    and bitstream/XSA artifacts inside `<work_dir>/build/` while preserving all RTL (.v/.sv),
+    constraint (.xdc), and (by default) Block Design project files (`build/bd_proj/`).
 
     Args:
-        work_dir: Relative path to the RTL project directory (always pass "." for current directory).
+        work_dir: Relative path to the project directory (always pass ".").
+        include_bd: Also delete `build/bd_proj/` Block Design project directory (default: False).
     """
     try:
-        return xilinx_reset_run(work_dir=work_dir)
+        return xilinx_reset_run(work_dir=work_dir, include_bd=include_bd)
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_reset_run`: {str(e)}"
 

@@ -1,6 +1,7 @@
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 from .common import (
     _extract_vivado_diagnostics,
@@ -12,6 +13,7 @@ from .common import (
     resolve_llm_path,
 )
 
+
 def xilinx_synth_design(
     work_dir: str,
     top_module: str,
@@ -22,44 +24,44 @@ def xilinx_synth_design(
     timeout_seconds: int = 300,
 ) -> str:
     """
-    Step 1 (Atomic - Vivado `synth_design`): Synthesizes all .v/.sv RTL files in `work_dir` into `build/post_synth.dcp`.
-    Persists virtual clock constraints in `build/virtual_clock.xdc` so downstream `xilinx_implement_design`
-    maintains active timing closure checks even without a board pinout XDC.
+    Step 1 (Atomic - Vivado `synth_design`):
+    - When a Block Design project exists in `build/bd_proj/*.xpr`, opens that project
+      (preserving IP catalog, `.bd` subcores, include paths, and OOC runs per UG892),
+      adds any local RTL wrapper/sources and XDC constraints, and runs `synth_design`.
+    - For pure RTL projects (no `.bd`), runs non-project `create_project -in_memory`.
+    Saves `build/post_synth.dcp` (clearing stale `post_ila.dcp` / `post_route.dcp`).
     """
+    if not top_module or not top_module.strip():
+        return "STATUS: ERROR - `top_module` is required (e.g., 'led_blinker_top' or 'gpu_wrapper')."
+
     if not part or not part.strip():
-        return "STATUS: ERROR - Target FPGA `part` is required (e.g., 'xc7z020clg484-1')."
+        return "STATUS: ERROR - `part` is required (e.g., 'xc7z020clg484-1'). Never guess target FPGA part."
+
+    clean_top = top_module.strip()
+    clean_part = part.strip()
 
     vivado_bin = shutil.which("vivado")
     if not vivado_bin:
         return "STATUS: ERROR - 'vivado' was not found in PATH."
 
-
     project_dir = resolve_llm_path(work_dir)
     if not project_dir.is_dir():
         return f"STATUS: ERROR - Working directory does not exist: {work_dir}"
 
-    hdl_files = sorted(
-        str(f.resolve())
-        for ext in ("*.sv", "*.v")
-        for f in project_dir.glob(ext)
-        if not f.name.startswith("tb_") and f.name != "tb_generated.v"
-    )
-    if not hdl_files:
-        return f"STATUS: ERROR - No synthesizable .v or .sv files found in {rel_path(project_dir)}"
+    sv_files = sorted(f for f in project_dir.glob("*.sv") if not f.name.startswith("tb_"))
+    v_files = sorted(f for f in project_dir.glob("*.v") if not f.name.startswith("tb_"))
+    if not sv_files and not v_files:
+        return f"STATUS: ERROR - No synthesizable .v or .sv files found in {work_dir}"
 
     build_dir = project_dir / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
-    for stale_file in ("post_ila.dcp", "post_route.dcp"):
-        (build_dir / stale_file).unlink(missing_ok=True)
+    for stale_name in ("post_ila.dcp", "post_route.dcp"):
+        (build_dir / stale_name).unlink(missing_ok=True)
+
     dcp_path = build_dir / "post_synth.dcp"
-    util_rpt = build_dir / "synth_util.rpt"
+    util_rpt = build_dir / "synth_utilization.rpt"
     timing_rpt = build_dir / "synth_timing.rpt"
     log_path = build_dir / "synth.log"
-
-    read_hdl_cmds = "\n".join(
-        f'read_verilog -sv "{f}"' if f.endswith(".sv") else f'read_verilog "{f}"'
-        for f in hdl_files
-    )
 
     ok_xdc, xdc_block = _resolve_xdc_tcl(
         project_dir=project_dir,
@@ -71,53 +73,59 @@ def xilinx_synth_design(
     )
     if not ok_xdc:
         return xdc_block
-    bd_proj_dir = build_dir / "bd_proj"
-    bd_setup_tcl = ""
-    if bd_proj_dir.is_dir():
-        active_bds = sorted(bd_proj_dir.rglob("*.bd"))
-        if len(active_bds) > 1:
-            names = ", ".join(b.name for b in active_bds)
-            return f"STATUS: ERROR - Multiple `.bd` files found in `build/bd_proj` ({names})."
-        if len(active_bds) == 1:
-            bd_file = active_bds[0].resolve()
-            bd_tcl_lines = []
-            # Propagate ip_repo_paths from the BD project if configured
-            xprs = sorted(bd_proj_dir.glob("*.xpr"))
-            if xprs:
-                xpr_text = xprs[0].read_text(encoding="utf-8", errors="ignore")
-                import re as _re
-                m_repo = _re.search(r'<Option Name="IPRepoPath" Val="([^"]+)"', xpr_text)
-                if m_repo and m_repo.group(1).strip():
-                    bd_tcl_lines.append(f'set_property ip_repo_paths [list "{m_repo.group(1).strip()}"] [current_project]')
-                    bd_tcl_lines.append("update_ip_catalog -rebuild")
-            bd_tcl_lines.append(f'read_bd "{bd_file}"')
-            bd_tcl_lines.append(f'generate_target synthesis [get_files "{bd_file}"]')
-            bd_setup_tcl = "\n".join(bd_tcl_lines)
 
+    bd_proj_dir = build_dir / "bd_proj"
+    bd_xprs = sorted(bd_proj_dir.glob("*.xpr")) if bd_proj_dir.is_dir() else []
+
+    if len(bd_xprs) > 1:
+        names = ", ".join(p.name for p in bd_xprs)
+        return f"STATUS: ERROR - Multiple `.xpr` projects found in `build/bd_proj` ({names})."
+
+    if len(bd_xprs) == 1:
+        bd_xpr = bd_xprs[0].resolve()
+        active_bds = sorted(bd_proj_dir.rglob("*.bd"))
+        if len(active_bds) != 1:
+            return f"STATUS: ERROR - Expected exactly 1 `.bd` file inside `build/bd_proj`, found {len(active_bds)}."
+        bd_file = active_bds[0].resolve()
+
+        add_cmds = [f'open_project "{bd_xpr}"']
+        for f in v_files + sv_files:
+            resolved_f = f.resolve()
+            add_cmds.append(
+                f'if {{[llength [get_files -quiet "{resolved_f}"]] == 0}} {{ add_files -norecurse "{resolved_f}" }}'
+            )
+        add_cmds.append(f'generate_target synthesis [get_files "{bd_file}"]')
+        add_cmds.append("update_compile_order -fileset sources_1")
+        setup_block = "\n".join(add_cmds)
+        close_block = "close_project"
+    else:
+        read_cmds = [f'create_project -in_memory -part "{clean_part}"']
+        for f in v_files:
+            read_cmds.append(f'read_verilog "{f.resolve()}"')
+        for f in sv_files:
+            read_cmds.append(f'read_verilog -sv "{f.resolve()}"')
+        setup_block = "\n".join(read_cmds)
+        close_block = ""
     tcl_script = f"""
-set_part {part}
-{read_hdl_cmds}
+{setup_block}
 {xdc_block}
-synth_design -top {top_module} -part {part}
+synth_design -top "{clean_top}" -part "{clean_part}"
 write_checkpoint -force "{dcp_path}"
 report_utilization -file "{util_rpt}"
-report_timing_summary -file "{timing_rpt}"
+report_timing_summary -delay_type min_max -max_paths 3 -file "{timing_rpt}"
 
-set clk_nets [get_nets -hierarchical -filter {{TYPE == GLOBAL_CLOCK}}]
+set clk_nets [get_nets -hierarchical -quiet -filter {{TYPE == GLOBAL_CLOCK}}]
 puts "SYNTH_CLOCK_NETS: [join $clk_nets {{, }}]"
 
-set all_nets [get_nets -hierarchical]
-set probeable [list]
-foreach n $all_nets {{
-    set pins [get_pins -quiet -of_objects $n]
-    if {{[llength $pins] > 0}} {{
-        lappend probeable $n
+set probe_nets [list]
+foreach n [get_nets -hierarchical -quiet] {{
+    if {{[llength [get_pins -quiet -of_objects $n]] > 0}} {{
+        lappend probe_nets $n
+        if {{[llength $probe_nets] >= 40}} {{ break }}
     }}
 }}
-puts "SYNTH_PROBEABLE_NETS: [join [lrange [lsort -unique $probeable] 0 39] {{, }}]"
-
-set dbg_nets [get_nets -hierarchical -filter {{MARK_DEBUG == 1}}]
-puts "SYNTH_MARK_DEBUG_COUNT: [llength $dbg_nets]"
+puts "SYNTH_PROBEABLE_NETS: [join $probe_nets {{, }}]"
+{close_block}
 exit 0
 """
 
@@ -131,49 +139,52 @@ exit 0
         raw_out = (res.stdout or "") + "\n" + (res.stderr or "")
         log_path.write_text(raw_out, encoding="utf-8")
 
+        if not dcp_path.is_file():
+            return _format_vivado_failure("synth_design", raw_out, log_path, base_dir=project_dir)
+
+        wns_line = "Timing: No clock constraints applied (check XDC or pass `clock_port`)"
+        if timing_rpt.is_file():
+            t_txt = timing_rpt.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(
+                r"WNS\(ns\)\s+TNS\(ns\).*?\n\s*-+\s+-+.*?\n\s*([-\d.NA]+)\s+([-\d.NA]+)",
+                t_txt,
+                re.DOTALL,
+            )
+            if m:
+                wns_line = f"Estimated Post-Synth Timing: WNS = {m.group(1)} ns, TNS = {m.group(2)} ns"
+
         util_summary = []
         if util_rpt.is_file():
-            util_text = util_rpt.read_text(encoding="utf-8", errors="ignore")
-            for metric in ("Slice LUTs*", "Slice Registers", "Block RAM Tile", "DSPs"):
-                m = re.search(
-                    rf"\|\s*{re.escape(metric)}\s*\|\s*(\d+)\s*\|\s*\d+\s*\|\s*\d+\s*\|\s*(\d+)\s*\|\s*([\d.]+)\s*\|",
-                    util_text,
-                )
-                if m:
-                    clean_name = metric.replace("*", "")
-                    util_summary.append(f"  - {clean_name}: {m.group(1)} / {m.group(2)} ({m.group(3)}%)")
+            u_txt = util_rpt.read_text(encoding="utf-8", errors="ignore")
+            for res_name in ("Slice LUTs*", "Slice Registers", "Block RAM Tile", "DSPs"):
+                um = re.search(rf"\|\s*{re.escape(res_name)}\s*\|\s*(\d+)\s*\|\s*\d+\s*\|\s*(\d+)\s*\|\s*([\d.]+)", u_txt)
+                if um:
+                    util_summary.append(f"  - {res_name.rstrip('*')}: {um.group(1)} / {um.group(2)} ({um.group(3)}%)")
 
-        wns_info = "Not constrained"
-        if timing_rpt.is_file():
-            timing_text = timing_rpt.read_text(encoding="utf-8", errors="ignore")
-            m_wns = re.search(
-                r"Design Timing Summary[\s\S]*?WNS\(ns\)\s+TNS\(ns\)[\s\S]*?\n\s*([-\d.]+|inf)\s+([-\d.]+|inf)",
-                timing_text,
-            )
-            if m_wns:
-                wns_val, tns_val = m_wns.group(1), m_wns.group(2)
-                if set(wns_val) != {"-"}:
-                    wns_info = f"WNS = {wns_val} ns, TNS = {tns_val} ns"
+        clk_nets_line = ""
+        probe_nets_line = ""
+        for line in raw_out.splitlines():
+            s = line.strip()
+            if s.startswith("SYNTH_CLOCK_NETS:"):
+                clk_nets_line = s
+            elif s.startswith("SYNTH_PROBEABLE_NETS:"):
+                probe_nets_line = s
 
-        net_lines = [
-            line.strip()
-            for line in raw_out.splitlines()
-            if line.strip().startswith(("SYNTH_CLOCK_NETS:", "SYNTH_PROBEABLE_NETS:", "SYNTH_MARK_DEBUG_COUNT:"))
-        ]
         _, crit_warnings = _extract_vivado_diagnostics(raw_out, project_dir=project_dir)
 
         report = [
-            f"STATUS: PASS - `synth_design` completed for '{top_module}' ({part}).",
+            f"STATUS: PASS - Synthesis completed for top module '{clean_top}' ({clean_part}).",
             f"Checkpoint: {rel_path(dcp_path, project_dir)} (Full log: {rel_path(log_path, project_dir)})",
-            f"Timing Estimate: {wns_info}",
+            wns_line,
         ]
         if util_summary:
             report.append("Resource Utilization:\n" + "\n".join(util_summary))
-        if net_lines:
-            report.append("Synthesized Nets (use these exact names in `xilinx_setup_debug`):\n" + "\n".join(net_lines))
+        if clk_nets_line:
+            report.append(clk_nets_line)
+        if probe_nets_line:
+            report.append(probe_nets_line)
         if crit_warnings:
             report.append("Critical Warnings:\n" + "\n".join(f"  {w}" for w in crit_warnings))
-
         return "\n".join(report)
 
     except subprocess.TimeoutExpired:

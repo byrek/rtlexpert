@@ -127,20 +127,21 @@ if {{[llength [get_bd_cells -quiet "{clean_cell}"]] > 0}} {{
 
 regenerate_bd_layout
 save_bd_design
-write_bd_tcl -force "{tcl_export_path}"
+catch {{write_bd_tcl -force "{tcl_export_path}"}}
 
 set cell_obj [get_bd_cells "{clean_cell}"]
-puts "ADDED_CELL: $clean_cell"
+puts "ADDED_CELL: {clean_cell}"
 foreach ip [get_bd_intf_pins -quiet -of_objects $cell_obj] {{
-    puts "  INTF_PIN: $clean_cell/[get_property NAME $ip] (MODE=[get_property MODE $ip])"
+    puts "  INTF_PIN: {clean_cell}/[get_property NAME $ip] (MODE=[get_property MODE $ip])"
 }}
 foreach p [get_bd_pins -quiet -of_objects $cell_obj] {{
-    puts "  PIN: $clean_cell/[get_property NAME $p] (DIR=[get_property DIR $p], TYPE=[get_property TYPE $p])"
+    puts "  PIN: {clean_cell}/[get_property NAME $p] (DIR=[get_property DIR $p], TYPE=[get_property TYPE $p])"
 }}
 
 close_project
 exit 0
 """
+
 
     vivado_env = get_vivado_env()
     tcl_path = bd_proj_dir / "run_bd_add_ip.tcl"
