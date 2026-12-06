@@ -24,6 +24,13 @@ from .upgrade_ip import xilinx_upgrade_ip
 from .write_bitstream import xilinx_write_bitstream
 from .read_log import xilinx_read_log
 from .apply_bd_automation import xilinx_apply_bd_automation
+from .report_drc import xilinx_report_drc
+from .report_methodology import xilinx_report_methodology
+from .report_power import xilinx_report_power
+from .write_project_tcl import xilinx_write_project_tcl
+from .xsim import xilinx_xsim
+
+
 
 __all__ = [
     "xilinx_inspect_project",
@@ -51,5 +58,10 @@ __all__ = [
     "xilinx_get_hw_vios",
     "xilinx_set_hw_vio",
     "xilinx_read_log",
-    "xilinx_apply_bd_automation"
+    "xilinx_apply_bd_automation",
+    "xilinx_report_drc",
+    "xilinx_report_methodology",
+    "xilinx_report_power",
+    "xilinx_write_project_tcl",
+    "xilinx_xsim"
 ]

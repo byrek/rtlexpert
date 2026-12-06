@@ -16,6 +16,7 @@ import config
 
 sys.path.insert(0, str(CURRENT_DIR / "modules"))
 from rtl_tools import run_vivado_simulation
+from cicd import cicd_run_pipeline
 from xilinx import (
     xilinx_bd_add_ip,
     xilinx_bd_connect,
@@ -42,7 +43,12 @@ from xilinx import (
     xilinx_upgrade_ip,
     xilinx_write_bitstream,
     xilinx_read_log,
-    xilinx_apply_bd_automation
+    xilinx_apply_bd_automation,
+    xilinx_report_drc,
+    xilinx_report_methodology,
+    xilinx_report_power,
+    xilinx_write_project_tcl,
+
 )
 
 
@@ -862,6 +868,150 @@ def xilinx_apply_bd_automation_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_apply_bd_automation`: {str(e)}"
+
+@mcp_app.tool(name="xilinx_report_drc")
+def xilinx_report_drc_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+    check_io: bool = True,
+) -> str:
+    """
+    (1:1 Vivado `report_drc` + `report_io`): Opens a `.dcp` checkpoint (`build/post_route.dcp`
+    or `build/post_synth.dcp`), runs full Design Rule Checks and I/O pinout checks, and returns
+    structured DRC violation counts and unconstrained I/O ports for CI/CD quality gates.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        dcp_filename: Relative `.dcp` checkpoint path (default: "build/post_route.dcp").
+        check_io: Also run `report_io` to detect ports missing `PACKAGE_PIN` or `IOSTANDARD` (default: True).
+    """
+    try:
+        return xilinx_report_drc(work_dir=work_dir, dcp_filename=dcp_filename, check_io=check_io)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_drc`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_report_methodology")
+def xilinx_report_methodology_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+    check_cdc: bool = True,
+) -> str:
+    """
+    (1:1 Vivado `report_methodology` + `report_cdc`): Opens a `.dcp` checkpoint, runs UltraFast
+    Design Methodology checks and structural CDC checks, and returns structured violation summaries
+    for CI/CD sign-off gates.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        dcp_filename: Relative `.dcp` checkpoint path (default: "build/post_route.dcp").
+        check_cdc: Also run `report_cdc` to check clock-domain crossing synchronizers (default: True).
+    """
+    try:
+        return xilinx_report_methodology(work_dir=work_dir, dcp_filename=dcp_filename, check_cdc=check_cdc)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_methodology`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_report_power")
+def xilinx_report_power_tool(
+    work_dir: str = ".",
+    dcp_filename: str = "build/post_route.dcp",
+) -> str:
+    """
+    (1:1 Vivado `report_power`): Opens a `.dcp` checkpoint and runs vectorless power & thermal
+    estimation, returning Total On-Chip Power (W), Dynamic/Static Power, Junction Temperature (C),
+    and Thermal Margin for CI/CD thermal budget checks.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        dcp_filename: Relative `.dcp` checkpoint path (default: "build/post_route.dcp").
+    """
+    try:
+        return xilinx_report_power(work_dir=work_dir, dcp_filename=dcp_filename)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_report_power`: {str(e)}"
+
+
+@mcp_app.tool(name="xilinx_write_project_tcl")
+def xilinx_write_project_tcl_tool(
+    work_dir: str = ".",
+    output_tcl: str = "recreate_project.tcl",
+    xpr_filename: str = "",
+    use_bd_tcl: bool = True,
+    force: bool = True,
+) -> str:
+    """
+    (1:1 Vivado `write_project_tcl`): Exports an existing Vivado `.xpr` project (defaults to
+    `build/bd_proj/*.xpr`) into a clean, portable Tcl script (`output_tcl`) with relative paths
+    for version control (Git) and headless CI/CD project reconstruction.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        output_tcl: Relative path for the exported project Tcl script (default: "recreate_project.tcl").
+        xpr_filename: Optional relative path to a specific `.xpr` file. Auto-detects `build/bd_proj/*.xpr` if omitted.
+        use_bd_tcl: Reference `.bd` files cleanly without copying generated IP outputs (default: True).
+        force: Overwrite `output_tcl` if it already exists (default: True).
+    """
+    try:
+        return xilinx_write_project_tcl(
+            work_dir=work_dir,
+            output_tcl=output_tcl,
+            xpr_filename=xpr_filename,
+            use_bd_tcl=use_bd_tcl,
+            force=force,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_write_project_tcl`: {str(e)}"
+
+@mcp_app.tool(name="cicd_run_pipeline")
+def cicd_run_pipeline_tool(
+    work_dir: str = ".",
+    vendor: str = "xilinx",
+    top_module: str = "",
+    part: str = "",
+    xdc_filename: str = "",
+    max_stage: int = 3,
+    run_sim: bool = False,
+    export_xsa: bool = False,
+    ip_repo_paths: str = "",
+    stop_on_fail: bool = True,
+) -> str:
+    """
+    (Layer-2 Vendor-Agnostic CI/CD Pipeline Runner): Orchestrates staged FPGA/SoC CI/CD
+    quality gates (Stage 1: Lint/IP/Sim -> Stage 2: Synth/DRC/CDC -> Stage 3: P&R/Timing/Power ->
+    Stage 4: Bitstream & Portable TCL Release) using the selected EDA vendor adapter (`xilinx`, etc.),
+    evaluates declarative thresholds (`ci_policy.json` or defaults), and records exact tool versions,
+    script SHA-256 hashes, and IP library revisions into `build/cicd_manifest.json`.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        vendor: EDA toolchain adapter name (e.g., "xilinx"; extensible to "altera", "yosys").
+        top_module: Exact top-level RTL/wrapper module name (required when max_stage >= 2).
+        part: Exact target FPGA/SoC part number (required when max_stage >= 2).
+        xdc_filename: Relative constraints file path if > 1 constraints file exists.
+        max_stage: Highest CI/CD stage to execute (1=Lint/Sim, 2=Synth/DRC/CDC, 3=P&R Sign-Off, 4=Release Artifacts; default: 3).
+        run_sim: Run RTL testbench simulation during Stage 1 (default: False).
+        export_xsa: Export hardware `.xsa` platform during Stage 4 (default: False).
+        ip_repo_paths: Optional comma-separated IP repository paths to fingerprint in `cicd_manifest.json`.
+        stop_on_fail: Abort remaining stages immediately on first gate failure (Fail-Fast, default: True).
+    """
+    try:
+        return cicd_run_pipeline(
+            work_dir=work_dir,
+            vendor=vendor,
+            top_module=top_module,
+            part=part,
+            xdc_filename=xdc_filename,
+            max_stage=max_stage,
+            run_sim=run_sim,
+            export_xsa=export_xsa,
+            ip_repo_paths=ip_repo_paths,
+            stop_on_fail=stop_on_fail,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `cicd_run_pipeline`: {str(e)}"
+
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT

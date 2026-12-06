@@ -469,3 +469,59 @@ Safely inspects Vivado `.log` or `.rpt` files inside `<work_dir>/build/`. Mirror
 | `tail_lines` | `integer` | No | `40` | Maximum number of lines/groups to return (`1`..`150`). |
 
 * **Returns (`STATUS: PASS`):** Folded Vivado Messages summary (or expanded occurrences for `expand_id`), capped to prevent context overflow.
+---
+
+### 27. `xilinx_report_drc` *(CI/CD Gate — 1:1 Vivado `report_drc` + `report_io`)*
+
+Opens a `.dcp` checkpoint (`build/post_route.dcp` or `build/post_synth.dcp`), runs full Design Rule Checks (`report_drc`) and top-level I/O pinout checks (`report_io`), writes `build/drc.rpt` and `build/io.rpt`, and returns structured DRC rule violation counts and unconstrained I/O ports (`UNCONSTRAINED_PORTS_COUNT`) for CI/CD gate evaluation.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `dcp_filename` | `string` | No | `"build/post_route.dcp"` | Relative `.dcp` checkpoint path (can also inspect `"build/post_synth.dcp"`). |
+| `check_io` | `boolean` | No | `true` | Also run `report_io` to detect ports missing `PACKAGE_PIN` or `IOSTANDARD`. |
+
+* **Returns (`STATUS: PASS`):** Relative paths to `build/drc.rpt` and `build/io.rpt`, grouped DRC rule violation counts, and unconstrained port list.
+
+---
+
+### 28. `xilinx_report_methodology` *(CI/CD Gate — 1:1 Vivado `report_methodology` + `report_cdc`)*
+
+Opens a `.dcp` checkpoint, runs UltraFast Design Methodology checks (`report_methodology`, detecting `TIMING-*`, `LATCH-*`, `SYNTH-*`) and structural Clock-Domain Crossing checks (`report_cdc`, detecting `CDC-1`..`CDC-15`), writes `build/methodology.rpt` and `build/cdc.rpt`, and returns structured rule violation summaries for CI/CD sign-off gates.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `dcp_filename` | `string` | No | `"build/post_route.dcp"` | Relative `.dcp` checkpoint path. |
+| `check_cdc` | `boolean` | No | `true` | Also run `report_cdc -details` to inspect structural CDC synchronizers. |
+
+* **Returns (`STATUS: PASS`):** Relative paths to `build/methodology.rpt` and `build/cdc.rpt`, Methodology violation groups, and structural CDC violation groups.
+
+---
+
+### 29. `xilinx_report_power` *(CI/CD Gate — 1:1 Vivado `report_power`)*
+
+Opens a `.dcp` checkpoint (`build/post_route.dcp` or `build/post_synth.dcp`), runs vectorless power and thermal estimation (`report_power`), writes `build/power.rpt`, and extracts `Total On-Chip Power (W)`, `Dynamic (W)`, `Device Static (W)`, `Junction Temp (C)`, `Thermal Margin`, `Effective TJA (C/W)`, and `Confidence Level` for CI/CD thermal budget verification.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `dcp_filename` | `string` | No | `"build/post_route.dcp"` | Relative `.dcp` checkpoint path. |
+
+* **Returns (`STATUS: PASS`):** Relative path to `build/power.rpt` and parsed on-chip power and thermal metrics.
+
+---
+
+### 30. `xilinx_write_project_tcl` *(CI/CD Export — 1:1 Vivado `write_project_tcl`)*
+
+Exports an existing Vivado `.xpr` project (auto-detecting `build/bd_proj/*.xpr` when `xpr_filename` is omitted) into a clean, portable, version-control-friendly Tcl script (`output_tcl`) with relative paths (`-paths_relative_to`) so a headless CI/CD runner can reconstruct the entire project from clean RTL/XDC/BD sources without committing binary `.xpr`/`.cache`/`.runs` directories.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `output_tcl` | `string` | No | `"recreate_project.tcl"` | Relative path for the exported project Tcl script (e.g., `"build/recreate_gpu.tcl"`). |
+| `xpr_filename` | `string` | No | `""` | Optional relative path to a specific `.xpr` project. Auto-detects `build/bd_proj/*.xpr` if omitted. |
+| `use_bd_tcl` | `boolean` | No | `true` | Reference `.bd` files cleanly (`-use_bd_files`) without copying generated IP outputs. |
+| `force` | `boolean` | No | `true` | Overwrite `output_tcl` if it already exists. |
+
+* **Returns (`STATUS: PASS`):** Relative path and file size (KB) of the exported portable Tcl reconstruction script.
