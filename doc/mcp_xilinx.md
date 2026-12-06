@@ -438,3 +438,34 @@ Sweeps stale `cs_server`/`xsdb` locks, drives virtual output probes (`probe_out`
 | `hw_server_url` | `string` | No | `"127.0.0.1:3121"` | Host and port of the Xilinx Hardware Server. |
 
 * **Returns (`STATUS: PASS`):** Confirmation of committed VIO values (`VIO_COMMITTED`) and refreshed live values of all probes in the VIO core.
+---
+
+### 25. `xilinx_apply_bd_automation` *(BD Automation — 1:1 Vivado `apply_bd_automation`)*
+
+Runs official Vivado Block Design connection automation (`xilinx.com:bd_rule:axi4`, `xilinx.com:bd_rule:processing_system7`, `xilinx.com:bd_rule:clkrst`, `xilinx.com:bd_rule:board`) on existing BD interface pins, pins, or cells (`target_objects`). Automatically inserts AXI Interconnect / SmartConnect protocol converters (e.g. `AXI3 <-> AXI4-Lite`), clock nets, and resets, updates schematic layout (`regenerate_bd_layout`), and saves `.bd`/`.xpr` + `.tcl`.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `rule` | `string` | **Yes** | — | Official Vivado BD rule VLNV (e.g., `"xilinx.com:bd_rule:axi4"`, `"xilinx.com:bd_rule:processing_system7"`, `"xilinx.com:bd_rule:clkrst"`). |
+| `target_objects` | `string` | **Yes** | — | Comma-separated exact BD interface pins, pins, or cells from `xilinx_inspect_bd` (e.g., `"VDMA/S_AXI_LITE, VTC/ctrl, clk_wiz_0/s_axi_lite"` or `"processing_system7_0/S_AXI_HP0"`). |
+| `config` | `string` | No | `""` | Optional Vivado `-config` dictionary string (e.g., `"Master {/processing_system7_0/M_AXI_GP0} Clk {Auto}"` or `"Master {/VDMA/M_AXI_MM2S} Clk {Auto}"`). |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `bd_name` | `string` | No | `""` | Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`. |
+
+* **Returns (`STATUS: PASS`):** Confirmation of applied automation rules (`AUTOMATION_APPLIED`) and paths to updated GUI `.xpr` and exported `.tcl`.
+
+---
+
+### 26. `xilinx_read_log` *(Vivado Messages-style Log & Report Reader)*
+
+Safely inspects Vivado `.log` or `.rpt` files inside `<work_dir>/build/`. Mirrors the **Vivado GUI Messages** window by folding repeated Vivado Message IDs (e.g. `[Board 49-26]`, `[Place 30-68]`, `[Common 17-55]`)—displaying the first occurrence sorted by severity (`ERROR` -> `CRITICAL WARNING` -> `WARNING` -> `INFO`) alongside `(+N more [ID])`—and allows expanding any specific message group via `expand_id`.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `log_file` | `string` | No | `"build/synth.log"` | Relative path to a `.log` or `.rpt` file inside `build/` (e.g., `"build/synth.log"`, `"build/implement.log"`, `"build/timing_summary.rpt"`). |
+| `filter_pattern` | `string` | No | `"ERROR\|CRITICAL WARNING\|WARNING"` | Case-insensitive regex to filter lines. Leave empty for raw tail. |
+| `expand_id` | `string` | No | `""` | Optional Vivado Message ID to expand all occurrences (e.g., `"Place 30-68"` or `"Common 17-55"`). |
+| `tail_lines` | `integer` | No | `40` | Maximum number of lines/groups to return (`1`..`150`). |
+
+* **Returns (`STATUS: PASS`):** Folded Vivado Messages summary (or expanded occurrences for `expand_id`), capped to prevent context overflow.

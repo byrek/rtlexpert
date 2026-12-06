@@ -797,32 +797,40 @@ def xilinx_set_hw_vio_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_set_hw_vio`: {str(e)}"
+
 @mcp_app.tool(name="xilinx_read_log")
 def xilinx_read_log_tool(
     work_dir: str = ".",
     log_file: str = "build/synth.log",
     filter_pattern: str = "ERROR|CRITICAL WARNING|WARNING",
+    expand_id: str = "",
     tail_lines: int = 40,
 ) -> str:
     """
-    (Log & Report Reader): Safely inspects Vivado `.log` or `.rpt` files inside `build/`
-    using regex filtering and strict line caps so large Vivado logs never overflow the context window.
+    (Vivado Messages-style Log & Report Reader): Safely inspects Vivado `.log` or `.rpt` files
+    inside `build/`. Folds repeated Vivado Message IDs (e.g. `[Board 49-26]`, `[Place 30-68]`)
+    just like the Vivado GUI Messages window—showing the first occurrence + `(+N more [ID])`—and
+    allows expanding any specific group via `expand_id`.
 
     Args:
         work_dir: Relative project directory (always pass ".").
-        log_file: Relative path to a `.log` or `.rpt` file inside `build/` (e.g., "build/synth.log", "build/implement.log", "build/bd_proj/bd_connect.log").
-        filter_pattern: Case-insensitive regex to filter lines (e.g., "ERROR|CRITICAL WARNING", "Slack", "Place 30-"). Leave empty for raw tail.
-        tail_lines: Maximum number of matching lines to return (1..150, default: 40).
+        log_file: Relative path to a `.log` or `.rpt` file inside `build/` (e.g., "build/synth.log", "build/implement.log").
+        filter_pattern: Case-insensitive regex to filter lines (default: "ERROR|CRITICAL WARNING|WARNING"). Leave empty for raw tail.
+        expand_id: Optional Vivado Message ID to expand all occurrences (e.g., "Place 30-68" or "Common 17-55").
+        tail_lines: Maximum number of lines/groups to return (1..150, default: 40).
     """
     try:
         return xilinx_read_log(
             work_dir=work_dir,
             log_file=log_file,
             filter_pattern=filter_pattern,
+            expand_id=expand_id,
             tail_lines=tail_lines,
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_read_log`: {str(e)}"
+
+
 @mcp_app.tool(name="xilinx_apply_bd_automation")
 def xilinx_apply_bd_automation_tool(
     rule: str,

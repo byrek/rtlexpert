@@ -9,45 +9,50 @@ from .common import (
     rel_path,
     resolve_llm_path,
 )
-
-
 def _extract_timing_highlights(rpt_text: str, max_paths: int = 5) -> str:
-    """Extracts Design Timing Summary table and worst timing path headers from Vivado report."""
+    """Extracts Design Timing Summary table and worst timing paths sorted by lowest slack."""
     lines = rpt_text.splitlines()
     out = []
 
-    # 1. Extract Design Timing Summary block
     for i, line in enumerate(lines):
         if "Design Timing Summary" in line:
             out.extend(lines[i : min(i + 16, len(lines))])
             break
 
-    # 2. Extract worst path summaries (Slack, Source, Destination, Path Group, Data Path Delay)
-    path_blocks = []
-    cur_block = []
+    scored_blocks: list[tuple[float, str]] = []
+    cur_block: list[str] = []
+    cur_slack = float("inf")
     in_path = False
+
     for line in lines:
         s = line.strip()
         if s.startswith("Slack ("):
             if cur_block:
-                path_blocks.append("\n".join(cur_block))
-                if len(path_blocks) >= max_paths:
-                    break
+                scored_blocks.append((cur_slack, "\n".join(cur_block)))
             cur_block = [f"  {s}"]
             in_path = True
+            try:
+                val_str = s.split(":", 1)[1].strip().split("ns")[0].strip()
+                cur_slack = float("inf") if val_str == "inf" else float(val_str)
+            except (IndexError, ValueError):
+                cur_slack = float("inf")
         elif in_path:
             if s.startswith(("Source:", "Destination:", "Path Group:", "Path Type:", "Requirement:", "Data Path Delay:", "Clock Path Skew:")):
                 cur_block.append(f"    {s}")
             elif s.startswith("Location             Delay type"):
                 in_path = False
-    if cur_block and len(path_blocks) < max_paths:
-        path_blocks.append("\n".join(cur_block))
+    if cur_block:
+        scored_blocks.append((cur_slack, "\n".join(cur_block)))
 
-    if path_blocks:
-        out.append("\nWorst Timing Paths:")
-        out.extend(path_blocks)
+    scored_blocks.sort(key=lambda item: item[0])
+    worst_blocks = [blk for _, blk in scored_blocks[:max_paths]]
+
+    if worst_blocks:
+        out.append("\nWorst Timing Paths (sorted by worst slack):")
+        out.extend(worst_blocks)
 
     return "\n".join(out).strip()
+
 
 
 def _extract_cdc_highlights(cdc_text: str) -> str:

@@ -111,7 +111,7 @@ exit 0
         if timing_rpt.is_file():
             timing_text = timing_rpt.read_text(encoding="utf-8", errors="ignore")
             m_wns = re.search(
-                r"Design Timing Summary[\s\S]*?WNS\(ns\)\s+TNS\(ns\)[\s\S]*?\n\s*([-\d.]+|inf)\s+([-\d.]+|inf)",
+                r"Design Timing Summary[\s\S]*?WNS\(ns\)\s+TNS\(ns\)[^\n]*\n(?:\s*-+\s+-+[^\n]*\n)?\s*([-\d.]+|inf)\s+([-\d.]+|inf)",
                 timing_text,
             )
             if m_wns:
@@ -121,6 +121,7 @@ exit 0
                 else:
                     met = "MET" if wns_val == "inf" or float(wns_val) >= 0.0 else "VIOLATED"
                     timing_status = f"{met} (WNS = {wns_val} ns, TNS = {tns_val} ns)"
+
 
         _, crit_warnings = _extract_vivado_diagnostics(raw_out, project_dir=project_dir)
 
