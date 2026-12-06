@@ -116,8 +116,13 @@ write_checkpoint -force "{dcp_path}"
 report_utilization -file "{util_rpt}"
 report_timing_summary -delay_type min_max -max_paths 3 -file "{timing_rpt}"
 
-set clk_nets [get_nets -hierarchical -quiet -filter {{TYPE == GLOBAL_CLOCK}}]
-puts "SYNTH_CLOCK_NETS: [join $clk_nets {{, }}]"
+set clk_nets [list]
+foreach n [lsort -unique [get_nets -hierarchical -quiet -filter {{TYPE == GLOBAL_CLOCK}}]] {{
+    if {{![string match "*/U0/*" $n] && ![string match "*/inst/*" $n]}} {{
+        lappend clk_nets $n
+    }}
+}}
+puts "SYNTH_CLOCK_NETS: [join [lrange $clk_nets 0 24] {{, }}]"
 
 set probe_nets [list]
 foreach n [get_nets -hierarchical -quiet] {{
@@ -159,7 +164,7 @@ exit 0
         if util_rpt.is_file():
             u_txt = util_rpt.read_text(encoding="utf-8", errors="ignore")
             for res_name in ("Slice LUTs*", "Slice Registers", "Block RAM Tile", "DSPs"):
-                um = re.search(rf"\|\s*{re.escape(res_name)}\s*\|\s*(\d+)\s*\|\s*\d+\s*\|\s*(\d+)\s*\|\s*([\d.]+)", u_txt)
+                um = re.search(rf"\|\s*{re.escape(res_name)}\s*\|\s*(\d+)\s*\|\s*\d+\s*\|\s*(?:\d+\s*\|\s*)?(\d+)\s*\|\s*([\d.]+)", u_txt)
                 if um:
                     util_summary.append(f"  - {res_name.rstrip('*')}: {um.group(1)} / {um.group(2)} ({um.group(3)}%)")
 

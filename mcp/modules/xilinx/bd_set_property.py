@@ -76,7 +76,7 @@ if {{[llength $cell_obj] != 1}} {{
 }}
 
 set_property -dict [list {" ".join(pairs)}] $cell_obj
-puts "BD_PROP_UPDATED: $clean_cell"
+puts "BD_PROP_UPDATED: {clean_cell}"
 
 regenerate_bd_layout
 save_bd_design

@@ -105,7 +105,7 @@ def xilinx_bd_add_ip(
                 "STATUS: ERROR - `automation_rule` is required when `run_automation=True` "
                 "(e.g., 'xilinx.com:bd_rule:processing_system7' or 'xilinx.com:bd_rule:axi4')."
             )
-        opts = f"-options {{{automation_options.strip()}}}" if automation_options and automation_options.strip() else ""
+        opts = f"-config {{{automation_options.strip()}}}" if automation_options and automation_options.strip() else ""
         auto_tcl = (
             f'apply_bd_automation -rule "{automation_rule.strip()}" {opts} '
             f'[get_bd_cells "{clean_cell}"]'
