@@ -69,11 +69,12 @@ exit 0
             "Total On-Chip Power (W)",
             "Dynamic (W)",
             "Device Static (W)",
-            "Junction Temp (C)",
+            "Junction Temperature (C)",
             "Thermal Margin",
             "Effective TJA (C/W)",
             "Confidence Level",
         ):
+
             m = re.search(rf"\|\s*{re.escape(label)}\s*\|\s*([^|\n]+)\|", pwr_text)
             if m:
                 metrics.append(f"  - {label}: {m.group(1).strip()}")

@@ -36,20 +36,24 @@ modules/
 | **Stage 4:** `stage4_release_artifacts` | Release tag (`v*.*.*`) | `30 s – 2 min` | `xilinx_write_bitstream`<br>`xilinx_write_project_tcl` | • Generates `.bit`, `.bin`, `.ltx` (and optional `.xsa`)<br>• Exports portable `build/recreate_project.tcl` for Git/CI |
 
 ---
+### Toolchain Versioning, Smart Cache & QoR History
 
-### Toolchain & Source Versioning (`build/cicd_manifest.json`)
+Before executing Stage 1, `manifest.py` computes a live composite SHA-256 fingerprint (`input_fingerprint_sha256`) across all project sources, IP repositories, EDA tool build strings, MCP automation scripts, and active gate thresholds, writing the result to `build/cicd_manifest.json`:
 
-Before executing Stage 1, `manifest.py` captures an immutable fingerprint of the execution environment and writes it to `build/cicd_manifest.json`:
-
-* **Run Identification (`run_id`, `timestamp_utc`, `host`):** Unique run identifier linked to the source snapshot, operating system, and runner architecture.
+* **Run Identification (`run_id`, `timestamp_utc`, `input_fingerprint_sha256`, `host`):** Unique run identifier paired with the composite SHA-256 hash of all inputs.
 * **EDA Toolchain Versions (`toolchain`):**
   * Exact binary path and build string of the primary EDA suite (e.g., `Vivado v2025.1 (64-bit) SW Build 6140274`, `Quartus Prime`, `Yosys`),
   * Auxiliary tool versions (`verilator --version`, `python3`),
-  * **`mcp_pipeline_scripts_sha256`:** Combined SHA-256 digest of all Python modules inside `modules/cicd/` and `modules/<vendor>/`—detects any modification to the pipeline automation scripts themselves.
+  * **`mcp_pipeline_scripts_sha256`:** Combined SHA-256 digest of all Python modules inside `modules/cicd/` and `modules/<vendor>/`—invalidates cached stages automatically whenever pipeline automation scripts change.
 * **Source & IP Library Fingerprint (`project_sources`):**
   * SHA-256 hashes for `rtl_sha256`, `xdc_sha256`, `bd_sha256`, and `user_tcl_sha256`,
   * List of configured IP repositories (`ip_repositories`) with IP core counts (`component.xml`) and `catalog_sha256` digests.
-* **Policy & Execution Trace (`gate_policy`, `stages`):** Snapshot of active thresholds alongside per-stage pass/fail verdicts, durations, and extracted metrics.
+* **Content-Addressable Smart Cache (3-Condition Validation):**
+  A stage is skipped with `[CACHED PASS]` (`0.0s`) only when all three conditions hold (and `force_rerun=False`):
+  1. Live `input_fingerprint_sha256` matches `build/cicd_manifest.json`,
+  2. The stage previously exited with `"passed": true` (failed gates are never cached),
+  3. Expected physical build artifacts on disk (`build/post_synth.dcp`, `build/post_route.dcp`, `build/<top>.bit`) still exist.
+* **QoR Regression History (`build/cicd_history.jsonl`):** Appends a single-line JSON summary after every run (`WNS`, `WHS`, `DRC`, `Power`, `Junction Temperature`, stage durations, and `cached` flags) to track Quality-of-Results trends across commits and EDA tool upgrades.
 
 ---
 
@@ -75,7 +79,7 @@ Default sign-off thresholds defined in `CIGatePolicy` (`modules/cicd/policy.py`)
 
 ### MCP Tool Reference: `cicd_run_pipeline`
 
-Executes the staged CI/CD queue from `Stage 1` up to `max_stage` using **Fail-Fast** execution (`stop_on_fail=True`).
+Executes the staged CI/CD queue from `Stage 1` up to `max_stage` using **Fail-Fast** execution (`stop_on_fail=True`) and **Content-Addressable Smart Caching**.
 
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :---: | :--- | :--- |
@@ -89,5 +93,6 @@ Executes the staged CI/CD queue from `Stage 1` up to `max_stage` using **Fail-Fa
 | `export_xsa` | `boolean` | No | `false` | Export fixed hardware `.xsa` platform during `Stage 4`. |
 | `ip_repo_paths` | `string` | No | `""` | Comma-separated IP repository paths to fingerprint in `build/cicd_manifest.json`. |
 | `stop_on_fail` | `boolean` | No | `true` | Abort remaining stages immediately on the first gate failure. |
+| `force_rerun` | `boolean` | No | `false` | Bypass the content-addressable Smart Cache and re-execute all requested stages from scratch. |
 
-* **Returns (`STATUS: PASS` or `STATUS: FAIL`):** Run ID, relative path to `build/cicd_manifest.json`, detected EDA toolchain build version, pipeline script SHA-256 digest, and per-stage pass/fail verdicts with durations.
+* **Returns (`STATUS: PASS` or `STATUS: FAIL`):** Run ID, composite `input_fingerprint_sha256` prefix, relative paths to `build/cicd_manifest.json` and `build/cicd_history.jsonl`, detected EDA toolchain build version, and per-stage pass/cached/fail verdicts with durations.

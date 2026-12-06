@@ -976,13 +976,13 @@ def cicd_run_pipeline_tool(
     export_xsa: bool = False,
     ip_repo_paths: str = "",
     stop_on_fail: bool = True,
+    force_rerun: bool = False,
 ) -> str:
     """
-    (Layer-2 Vendor-Agnostic CI/CD Pipeline Runner): Orchestrates staged FPGA/SoC CI/CD
-    quality gates (Stage 1: Lint/IP/Sim -> Stage 2: Synth/DRC/CDC -> Stage 3: P&R/Timing/Power ->
-    Stage 4: Bitstream & Portable TCL Release) using the selected EDA vendor adapter (`xilinx`, etc.),
-    evaluates declarative thresholds (`ci_policy.json` or defaults), and records exact tool versions,
-    script SHA-256 hashes, and IP library revisions into `build/cicd_manifest.json`.
+    (Layer-2 Vendor-Agnostic CI/CD Pipeline Runner with Smart Cache): Orchestrates staged
+    FPGA/SoC CI/CD quality gates (Stage 1..4), skips previously passed stages when live SHA-256
+    input fingerprints and on-disk checkpoints are unchanged (unless `force_rerun=True`),
+    records provenance in `build/cicd_manifest.json`, and appends QoR metrics to `build/cicd_history.jsonl`.
 
     Args:
         work_dir: Relative project directory (always pass ".").
@@ -995,6 +995,7 @@ def cicd_run_pipeline_tool(
         export_xsa: Export hardware `.xsa` platform during Stage 4 (default: False).
         ip_repo_paths: Optional comma-separated IP repository paths to fingerprint in `cicd_manifest.json`.
         stop_on_fail: Abort remaining stages immediately on first gate failure (Fail-Fast, default: True).
+        force_rerun: Bypass content-addressable cache and re-execute all requested stages from scratch (default: False).
     """
     try:
         return cicd_run_pipeline(
@@ -1008,6 +1009,7 @@ def cicd_run_pipeline_tool(
             export_xsa=export_xsa,
             ip_repo_paths=ip_repo_paths,
             stop_on_fail=stop_on_fail,
+            force_rerun=force_rerun,
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `cicd_run_pipeline`: {str(e)}"

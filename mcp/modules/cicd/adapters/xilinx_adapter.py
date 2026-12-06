@@ -147,11 +147,12 @@ class XilinxToolchainAdapter(EDAToolchainAdapter):
         tim_out = xilinx_report_timing_summary(work_dir=work_dir, dcp_filename="build/post_route.dcp", max_paths=5, check_cdc=True)
         outputs.append(tim_out)
         m_tim = re.search(
-            r"WNS\(ns\)\s+TNS\(ns\)[^\n]*\n(?:\s*-+\s+-+[^\n]*\n)?\s*([-\d.]+|inf)\s+([-\d.]+|inf)[^\n]*?\s+([-\d.]+|inf)\s+([-\d.]+|inf)",
+            r"WNS\(ns\)\s+TNS\(ns\)[^\n]*\n(?:\s*-+\s+-+[^\n]*\n)?\s*([^\n]+)",
             tim_out,
         )
-        wns = float(m_tim.group(1)) if (m_tim and m_tim.group(1) != "inf") else 0.0
-        whs = float(m_tim.group(3)) if (m_tim and m_tim.group(3) != "inf") else 0.0
+        cols = m_tim.group(1).split() if m_tim else []
+        wns = float(cols[0]) if (len(cols) > 0 and cols[0] != "inf") else 0.0
+        whs = float(cols[4]) if (len(cols) > 4 and cols[4] != "inf") else 0.0
         metrics["wns_ns"] = wns
         metrics["whs_ns"] = whs
 
@@ -164,11 +165,12 @@ class XilinxToolchainAdapter(EDAToolchainAdapter):
         pwr_out = xilinx_report_power(work_dir=work_dir, dcp_filename="build/post_route.dcp")
         outputs.append(pwr_out)
         m_pwr = re.search(r"Total On-Chip Power \(W\):\s*([\d.]+)", pwr_out)
-        m_tmp = re.search(r"Junction Temp \(C\):\s*([\d.]+)", pwr_out)
+        m_tmp = re.search(r"Junction Temperature \(C\):\s*([\d.]+)", pwr_out)
         total_w = float(m_pwr.group(1)) if m_pwr else 0.0
         j_temp = float(m_tmp.group(1)) if m_tmp else 0.0
         metrics["total_power_w"] = total_w
         metrics["junction_temp_c"] = j_temp
+
 
         failures: list[str] = []
         if wns < self.policy.min_wns_ns:
