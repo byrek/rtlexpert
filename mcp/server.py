@@ -48,6 +48,7 @@ from xilinx import (
     xilinx_report_methodology,
     xilinx_report_power,
     xilinx_write_project_tcl,
+    xilinx_bd_disconnect,
 
 )
 
@@ -963,6 +964,29 @@ def xilinx_write_project_tcl_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_write_project_tcl`: {str(e)}"
+
+@mcp_app.tool(name="xilinx_bd_disconnect")
+def xilinx_bd_disconnect_tool(
+    pins: str,
+    work_dir: str = ".",
+    bd_name: str = "",
+) -> str:
+    """
+    BD Edit (1:1 Vivado `disconnect_bd_net` / `disconnect_bd_intf_net`): Disconnects one or
+    more Block Design pins or interface pins from their currently attached nets without deleting
+    the nets themselves or other branches. Always call this before `xilinx_bd_connect` when
+    rewiring an already-connected input pin.
+
+    Args:
+        pins: Comma-separated exact BD pin or interface pin names from `xilinx_inspect_bd`, e.g. "VIDEO2RGB/aresetn" (required).
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_bd_disconnect(work_dir=work_dir, pins=pins, bd_name=bd_name)
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_bd_disconnect`: {str(e)}"
+
 
 @mcp_app.tool(name="cicd_run_pipeline")
 def cicd_run_pipeline_tool(

@@ -29,6 +29,7 @@ from .report_methodology import xilinx_report_methodology
 from .report_power import xilinx_report_power
 from .write_project_tcl import xilinx_write_project_tcl
 from .xsim import xilinx_xsim
+from .bd_disconnect import xilinx_bd_disconnect
 
 
 
@@ -63,5 +64,6 @@ __all__ = [
     "xilinx_report_methodology",
     "xilinx_report_power",
     "xilinx_write_project_tcl",
-    "xilinx_xsim"
+    "xilinx_xsim",
+    "xilinx_bd_disconnect"
 ]

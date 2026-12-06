@@ -525,3 +525,17 @@ Exports an existing Vivado `.xpr` project (auto-detecting `build/bd_proj/*.xpr` 
 | `force` | `boolean` | No | `true` | Overwrite `output_tcl` if it already exists. |
 
 * **Returns (`STATUS: PASS`):** Relative path and file size (KB) of the exported portable Tcl reconstruction script.
+
+---
+
+### 31. `xilinx_bd_disconnect` *(BD Edit — 1:1 Vivado `disconnect_bd_net` / `disconnect_bd_intf_net`)*
+
+Disconnects one or more Block Design pins or interface pins (`pins`) from their currently attached nets without deleting the nets themselves or other connected branches, updates GUI schematic layout (`regenerate_bd_layout`), and saves `.bd`/`.xpr` + `.tcl`.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `pins` | `string` | **Yes** | — | Comma-separated exact BD pin or interface pin names from `xilinx_inspect_bd` (e.g., `"VIDEO2RGB/aresetn"`). |
+| `work_dir` | `string` | No | `"."` | Relative project directory (always pass `"."`). |
+| `bd_name` | `string` | No | `""` | Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`. |
+
+* **Returns (`STATUS: PASS`):** Confirmation of disconnected pins/interfaces (`BD_DISCONNECTED_PIN` / `BD_DISCONNECTED_INTF`) and updated GUI project / TCL export paths.
