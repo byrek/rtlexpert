@@ -22,6 +22,8 @@ from .setup_debug import xilinx_setup_debug
 from .synth_design import xilinx_synth_design
 from .upgrade_ip import xilinx_upgrade_ip
 from .write_bitstream import xilinx_write_bitstream
+from .read_log import xilinx_read_log
+from .apply_bd_automation import xilinx_apply_bd_automation
 
 __all__ = [
     "xilinx_inspect_project",
@@ -48,4 +50,6 @@ __all__ = [
     "xilinx_run_hw_ila",
     "xilinx_get_hw_vios",
     "xilinx_set_hw_vio",
+    "xilinx_read_log",
+    "xilinx_apply_bd_automation"
 ]

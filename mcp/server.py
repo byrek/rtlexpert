@@ -41,6 +41,8 @@ from xilinx import (
     xilinx_synth_design,
     xilinx_upgrade_ip,
     xilinx_write_bitstream,
+    xilinx_read_log,
+    xilinx_apply_bd_automation
 )
 
 
@@ -795,6 +797,63 @@ def xilinx_set_hw_vio_tool(
         )
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `xilinx_set_hw_vio`: {str(e)}"
+@mcp_app.tool(name="xilinx_read_log")
+def xilinx_read_log_tool(
+    work_dir: str = ".",
+    log_file: str = "build/synth.log",
+    filter_pattern: str = "ERROR|CRITICAL WARNING|WARNING",
+    tail_lines: int = 40,
+) -> str:
+    """
+    (Log & Report Reader): Safely inspects Vivado `.log` or `.rpt` files inside `build/`
+    using regex filtering and strict line caps so large Vivado logs never overflow the context window.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        log_file: Relative path to a `.log` or `.rpt` file inside `build/` (e.g., "build/synth.log", "build/implement.log", "build/bd_proj/bd_connect.log").
+        filter_pattern: Case-insensitive regex to filter lines (e.g., "ERROR|CRITICAL WARNING", "Slack", "Place 30-"). Leave empty for raw tail.
+        tail_lines: Maximum number of matching lines to return (1..150, default: 40).
+    """
+    try:
+        return xilinx_read_log(
+            work_dir=work_dir,
+            log_file=log_file,
+            filter_pattern=filter_pattern,
+            tail_lines=tail_lines,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_read_log`: {str(e)}"
+@mcp_app.tool(name="xilinx_apply_bd_automation")
+def xilinx_apply_bd_automation_tool(
+    rule: str,
+    target_objects: str,
+    config: str = "",
+    work_dir: str = ".",
+    bd_name: str = "",
+) -> str:
+    """
+    BD Automation (1:1 Vivado `apply_bd_automation`): Runs official Vivado Block Design
+    connection automation on existing BD interface pins, pins, or cells—automatically inserting
+    AXI Interconnect/SmartConnect protocol bridges (e.g. AXI3 <-> AXI4-Lite), clock nets, and resets.
+    Prefer this over manual `xilinx_bd_connect` when connecting AXI masters/slaves or Zynq PS7.
+
+    Args:
+        rule: Official Vivado BD rule VLNV, e.g. "xilinx.com:bd_rule:axi4", "xilinx.com:bd_rule:processing_system7", or "xilinx.com:bd_rule:clkrst" (required).
+        target_objects: Comma-separated exact BD interface pins, pins, or cells from `xilinx_inspect_bd`, e.g. "VDMA/S_AXI_LITE, VTC/ctrl, clk_wiz_0/s_axi_lite" (required).
+        config: Optional Vivado `-config` dictionary string, e.g. "Master {/processing_system7_0/M_AXI_GP0} Clk {Auto}" or "Slave {/processing_system7_0/S_AXI_HP0} Clk {Auto}".
+        work_dir: Relative project directory (always pass ".").
+        bd_name: Optional Block Design name if multiple `.bd` projects exist in `build/bd_proj/`.
+    """
+    try:
+        return xilinx_apply_bd_automation(
+            work_dir=work_dir,
+            rule=rule,
+            target_objects=target_objects,
+            config=config,
+            bd_name=bd_name,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `xilinx_apply_bd_automation`: {str(e)}"
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT

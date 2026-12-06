@@ -111,6 +111,7 @@ foreach c $cells {{
     }}
 
     foreach p [get_bd_pins -quiet -of_objects $c] {{
+        if {{[llength [get_bd_intf_pins -quiet -of_objects $p]] > 0}} {{ continue }}
         set pname [get_property NAME $p]
         set dir [get_property DIR $p]
         set ptype [get_property TYPE $p]
@@ -118,20 +119,11 @@ foreach c $cells {{
         if {{[llength $net] > 0}} {{
             set conn "CONNECTED([lindex $net 0])"
         }} else {{
-            set parent_intf [get_bd_intf_pins -quiet -of_objects $p]
-            if {{[llength $parent_intf] > 0}} {{
-                set p_inet [get_bd_intf_nets -quiet -of_objects [lindex $parent_intf 0]]
-                if {{[llength $p_inet] > 0}} {{
-                    set conn "CONNECTED_VIA_INTF([lindex $parent_intf 0] -> [lindex $p_inet 0])"
-                }} else {{
-                    set conn "UNCONNECTED_INTF_MEMBER([lindex $parent_intf 0])"
-                }}
-            }} else {{
-                set conn "UNCONNECTED"
-            }}
+            set conn "UNCONNECTED"
         }}
         puts "    PIN: $cname/$pname (DIR=$dir, TYPE=$ptype) -> $conn"
     }}
+
 
 }}
 

@@ -135,8 +135,10 @@ foreach ip [get_bd_intf_pins -quiet -of_objects $cell_obj] {{
     puts "  INTF_PIN: {clean_cell}/[get_property NAME $ip] (MODE=[get_property MODE $ip])"
 }}
 foreach p [get_bd_pins -quiet -of_objects $cell_obj] {{
+    if {{[llength [get_bd_intf_pins -quiet -of_objects $p]] > 0}} {{ continue }}
     puts "  PIN: {clean_cell}/[get_property NAME $p] (DIR=[get_property DIR $p], TYPE=[get_property TYPE $p])"
 }}
+
 
 close_project
 exit 0
