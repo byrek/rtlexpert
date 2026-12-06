@@ -36,7 +36,11 @@ def xilinx_read_log(
     if not target.is_file():
         build_dir = project_dir / "build"
         avail = (
-            sorted(rel_path(f, project_dir) for f in build_dir.rglob("*") if f.is_file() and f.suffix in (".log", ".rpt"))
+            sorted(
+                rel_path(f, project_dir)
+                for f in build_dir.rglob("*")
+                if f.is_file() and f.suffix in (".log", ".rpt")
+            )
             if build_dir.is_dir()
             else []
         )
@@ -57,7 +61,8 @@ def xilinx_read_log(
             f"STATUS: PASS - Expanded [{clean_id}] in '{rel_path(target, project_dir)}' "
             f"(showing {len(selected)}/{len(matched)} occurrences):"
         )
-        return header + ("\n" + "\n".join(selected) if selected else "\n(No occurrences found.)")
+        out_txt = header + ("\n" + "\n".join(selected) if selected else "\n(No occurrences found.)")
+        return out_txt[:6000]
 
     # Mode 2: Regex filter with Vivado-style Message ID folding
     if filter_pattern and filter_pattern.strip():
@@ -105,4 +110,7 @@ def xilinx_read_log(
         f"STATUS: PASS - Vivado Messages summary for '{rel_path(target, project_dir)}' "
         f"({len(matched)} matching lines folded into {len(grouped)} unique IDs + {len(ungrouped)} lines, showing {len(selected_out)}):"
     )
-    return header + "\n" + "\n".join(selected_out)
+    out_txt = header + "\n" + "\n".join(selected_out)
+    if len(out_txt) > 6000:
+        out_txt = out_txt[:6000] + "\n... (output truncated at 6000 chars to protect context window)."
+    return out_txt

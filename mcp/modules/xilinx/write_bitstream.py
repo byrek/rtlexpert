@@ -93,17 +93,32 @@ if {{[llength $dbg_cores] > 0}} {{
     puts "ART_LTX_SKIP: No debug cores in design."
 }}
 """
-
     xsa_tcl = ""
     if export_xsa:
-        xsa_tcl = f"""
-write_hw_platform -fixed -include_bit -force -file "{xsa_path}"
-puts "ART_XSA_OK: {xsa_path}"
+        bd_proj_dir = project_dir / "build" / "bd_proj"
+        bd_xprs = sorted(bd_proj_dir.glob("*.xpr")) if bd_proj_dir.is_dir() else []
+        if bd_xprs:
+            xsa_tcl = f"""
+close_project
+open_project "{bd_xprs[0].resolve()}"
+set_property platform.design_intent.embedded true [current_project]
+set_property platform.design_intent.server_managed false [current_project]
+set_property platform.design_intent.external_host false [current_project]
+set_property platform.design_intent.datacenter false [current_project]
+write_hw_platform -fixed -force -file "{xsa_path.resolve()}"
+puts "ART_XSA_OK: {rel_path(xsa_path, project_dir)} (paired with {rel_path(bit_path, project_dir)})"
+"""
+        else:
+            xsa_tcl = f"""
+if {{[catch {{write_hw_platform -fixed -include_bit -force -file "{xsa_path.resolve()}"}} xsa_err]}} {{
+    puts "ART_XSA_SKIP: $xsa_err"
+}} else {{
+    puts "ART_XSA_OK: {rel_path(xsa_path, project_dir)}"
+}}
 """
 
     tcl_script = f"""
 open_checkpoint "{in_dcp}"
-{xdc_cmd}
 {drc_override}
 {bit_tcl}
 {ltx_tcl}
@@ -111,6 +126,8 @@ open_checkpoint "{in_dcp}"
 {cleanup_bit_tcl}
 exit 0
 """
+
+
 
     vivado_env = get_vivado_env()
     tcl_path = build_dir / "run_bitstream.tcl"

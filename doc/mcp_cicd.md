@@ -96,3 +96,29 @@ Executes the staged CI/CD queue from `Stage 1` up to `max_stage` using **Fail-Fa
 | `force_rerun` | `boolean` | No | `false` | Bypass the content-addressable Smart Cache and re-execute all requested stages from scratch. |
 
 * **Returns (`STATUS: PASS` or `STATUS: FAIL`):** Run ID, composite `input_fingerprint_sha256` prefix, relative paths to `build/cicd_manifest.json` and `build/cicd_history.jsonl`, detected EDA toolchain build version, and per-stage pass/cached/fail verdicts with durations.
+
+
+### MCP Tool Reference: `cicd_get_status`
+
+Returns a compact summary of `build/cicd_manifest.json` and a paginated slice of the append-only `build/cicd_history.jsonl` audit log without flooding the LLM context window.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative path to the project directory (always pass `"."`). |
+| `limit` | `integer` | No | `10` | Maximum number of history entries to display (`1`..`50`). |
+| `offset` | `integer` | No | `null` | Optional 0-based starting index in `build/cicd_history.jsonl`. Omit to show the latest `limit` runs. |
+
+* **Returns (`STATUS: PASS`):** Latest run ID, toolchain version, SHA-256 source fingerprints, stage verdicts, and paginated QoR history rows (`WNS`, `WHS`, `Power`, `Temp`).
+
+### MCP Tool Reference: `cicd_get_status`
+
+Inspects `build/cicd_manifest.json` and paginates the append-only `build/cicd_history.jsonl` audit log in bounded slices (default: `5` records) so an agent can bisect regressions across historical runs without overflowing the context window.
+
+| Parameter | Type | Required | Default | Description |
+| :--- | :--- | :---: | :--- | :--- |
+| `work_dir` | `string` | No | `"."` | Relative path to the project directory (always pass `"."`). |
+| `start_index` | `integer` | No | `null` | Optional 0-based starting record index (e.g., `0` -> `0..4`, `10` -> `10..14`). Omit to view the latest `page_size` records. |
+| `page_size` | `integer` | No | `5` | Number of history records to return per page (`1`..`25`). |
+| `include_raw_records` | `boolean` | No | `true` | Include full JSONL audit records alongside summary rows for exact fingerprint and metric diffing. |
+
+* **Returns (`STATUS: PASS`):** Latest run ID, toolchain version, SHA-256 source fingerprints, stage verdicts, and paginated QoR history slice (`WNS`, `WHS`, `Power`, `Temp`).

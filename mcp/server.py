@@ -16,7 +16,9 @@ import config
 
 sys.path.insert(0, str(CURRENT_DIR / "modules"))
 from rtl_tools import run_vivado_simulation
-from cicd import cicd_run_pipeline
+
+from cicd import cicd_run_pipeline, cicd_get_status
+
 from xilinx import (
     xilinx_bd_add_ip,
     xilinx_bd_connect,
@@ -838,6 +840,7 @@ def xilinx_read_log_tool(
         return f"STATUS: ERROR - Unexpected failure during `xilinx_read_log`: {str(e)}"
 
 
+
 @mcp_app.tool(name="xilinx_apply_bd_automation")
 def xilinx_apply_bd_automation_tool(
     rule: str,
@@ -1038,6 +1041,35 @@ def cicd_run_pipeline_tool(
     except Exception as e:
         return f"STATUS: ERROR - Unexpected failure during `cicd_run_pipeline`: {str(e)}"
 
+@mcp_app.tool(name="cicd_get_status")
+def cicd_get_status_tool(
+    work_dir: str = ".",
+    start_index: int | None = None,
+    page_size: int = 5,
+    include_raw_records: bool = True,
+) -> str:
+    """
+    (Layer-2 Vendor-Agnostic CI/CD Status & Paginated History Reader):
+    Inspects `build/cicd_manifest.json` and paginates `build/cicd_history.jsonl` in slices of
+    `page_size` (defaults to 5 records: the latest 5 when `start_index` is None, or records
+    `start_index .. start_index + page_size - 1` when `start_index` is provided, e.g., 0 -> 0..4,
+    10 -> 10..14) so an agent can bisect historical regressions without flooding the context window.
+
+    Args:
+        work_dir: Relative project directory (always pass ".").
+        start_index: Optional 0-based starting record index in `build/cicd_history.jsonl` (omit for latest 5).
+        page_size: Number of history records per page (1..25, default: 5).
+        include_raw_records: Include full single-line JSON records for exact fingerprint/metric diffing (default: True).
+    """
+    try:
+        return cicd_get_status(
+            work_dir=work_dir,
+            start_index=start_index,
+            page_size=page_size,
+            include_raw_records=include_raw_records,
+        )
+    except Exception as e:
+        return f"STATUS: ERROR - Unexpected failure during `cicd_get_status`: {str(e)}"
 
 # =====================================================================
 # SERVER RUNTIME APPLICATION LAUNCH CONTEXT
